@@ -2,9 +2,10 @@
 target/
 **/target/
 
-# AnTT cache
+# AnTT cache & local stdlib mount symlink
 .antt-cache/
 **/.antt-cache/
+specs_antt/.antt_lib
 
 # Generated RTL, Formal & Simulation artifacts
 rtl_out/

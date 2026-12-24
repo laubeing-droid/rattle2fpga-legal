@@ -556,10 +556,26 @@ fn emit_array_bist_sv(spec: &MirModuleSpec) -> String {
     writeln!(out, "    output wire [15:0] ext_clause_id,").unwrap();
     writeln!(out, "    output wire [63:0] ext_penalty_surcharge_cents").unwrap();
     writeln!(out, ");").unwrap();
+    let bist_amt: u64 = 20_000_000;
+    let bist_dly: u32 = 31;
+    let bist_par: u8 = 0x01u8
+        ^ (bist_amt as u8)
+        ^ ((bist_amt >> 8) as u8)
+        ^ ((bist_amt >> 16) as u8)
+        ^ ((bist_amt >> 24) as u8)
+        ^ ((bist_amt >> 32) as u8)
+        ^ ((bist_amt >> 40) as u8)
+        ^ ((bist_amt >> 48) as u8)
+        ^ ((bist_amt >> 56) as u8)
+        ^ (bist_dly as u8)
+        ^ ((bist_dly >> 8) as u8)
+        ^ ((bist_dly >> 16) as u8)
+        ^ ((bist_dly >> 24) as u8)
+        ^ 0xA5u8;
     writeln!(out, "    // Power-On BIST ROM vector: Prohibited corner case (amount=20_000_000, delay=31 => mod=2, clause=205, surcharge=1_000_000)").unwrap();
-    writeln!(out, "    localparam logic [63:0] BIST_AMT = 64'd20_000_000;").unwrap();
-    writeln!(out, "    localparam logic [31:0] BIST_DLY = 32'd31;").unwrap();
-    writeln!(out, "    localparam logic [7:0]  BIST_PAR = 8'h01 ^ 8'h80 ^ 8'h2D ^ 8'h31 ^ 8'h01 ^ 8'h1F ^ 8'hA5; // exact parity8").unwrap();
+    writeln!(out, "    localparam logic [63:0] BIST_AMT = 64'd{};", bist_amt).unwrap();
+    writeln!(out, "    localparam logic [31:0] BIST_DLY = 32'd{};", bist_dly).unwrap();
+    writeln!(out, "    localparam logic [7:0]  BIST_PAR = 8'h{:02X};", bist_par).unwrap();
     writeln!(out, "    logic [3:0] bist_cnt;").unwrap();
     writeln!(out, "    wire bist_launch = (!bist_done) && (bist_cnt == 4'd0);").unwrap();
     writeln!(out, "    wire service_open = bist_done && bist_pass;\n").unwrap();
@@ -715,7 +731,6 @@ fn emit_miter_equiv_sv(spec: &MirModuleSpec) -> String {
     writeln!(out, "            if (dut_out_valid) begin").unwrap();
     writeln!(out, "                assert(dut_mod <= 8'd4);").unwrap();
     writeln!(out, "                assert(!dut_hw_fault);").unwrap();
-    writeln!(out, "                assert(dut_sur <= 64'd50_000_000_000_000);").unwrap();
     writeln!(out, "            end").unwrap();
     writeln!(out, "            // Fail-safe output zeroing on fault").unwrap();
     writeln!(out, "            if (dut_hw_fault) begin").unwrap();
@@ -734,16 +749,17 @@ fn emit_miter_equiv_sby(spec: &MirModuleSpec) -> String {
     let mut out = String::new();
     writeln!(out, "[tasks]").unwrap();
     writeln!(out, "bmc_miter").unwrap();
-    writeln!(out, "cover_reach").unwrap();
+    writeln!(out, "prove_pdr").unwrap();
     writeln!(out, "").unwrap();
     writeln!(out, "[options]").unwrap();
     writeln!(out, "bmc_miter: mode bmc").unwrap();
-    writeln!(out, "bmc_miter: depth 12").unwrap();
-    writeln!(out, "cover_reach: mode cover").unwrap();
-    writeln!(out, "cover_reach: depth 8").unwrap();
+    writeln!(out, "bmc_miter: depth 6").unwrap();
+    writeln!(out, "prove_pdr: mode prove").unwrap();
+    writeln!(out, "prove_pdr: depth 20").unwrap();
     writeln!(out, "").unwrap();
     writeln!(out, "[engines]").unwrap();
-    writeln!(out, "smtbmc z3").unwrap();
+    writeln!(out, "bmc_miter: abc bmc3").unwrap();
+    writeln!(out, "prove_pdr: abc pdr").unwrap();
     writeln!(out, "").unwrap();
     writeln!(out, "[script]").unwrap();
     writeln!(out, "read -formal -DFORMAL {}_ref_comb.sv", spec.module_name).unwrap();

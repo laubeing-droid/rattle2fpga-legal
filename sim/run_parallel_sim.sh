@@ -19,9 +19,9 @@ crates/legal_ref_x86/target/release/legal_ref_x86 --bench 10000000
 
 echo "=== [3/4] Compiling Verilator C++ Parity + Coverage Simulator (-O3) ==="
 verilator --cc --exe --build -j "$(nproc)" -Wall --coverage \
-    --Mdir sim/build/obj_dir \
+    --Mdir "$ROOT/sim/build/obj_dir" \
     -CFLAGS "-O3 -std=c++17" \
-    rtl_out/legal_engine_core.sv sim/sim_parity_main.cpp \
+    "$ROOT/rtl_out/legal_engine_core.sv" "$ROOT/sim/sim_parity_main.cpp" \
     --top-module legal_engine_core -o sim_parity
 
 echo "=== [4/4] Launching ${SHARDS}-Way Parallel Parity Simulation (${VECTORS_PER_SHARD} vectors/shard + corners) ==="

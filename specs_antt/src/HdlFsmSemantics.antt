@@ -2,9 +2,8 @@
 -- Phase 5 (Steps 041-050): Synchronous Clocked FSM Hardware Semantics (hdl-model) in AnTT
 -- Replaces x86-model for FPGA RTL refinement & observational equivalence proofs
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 from legal_specs.LegalClauseModel use FactFrame, VerdictFrame, eval_verdict_frame
-from std.Bool use Bool, cond, false, true, not, ◌&&◌
+from std.Bool use Bool, cond, false, true, not, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Path use refl, ◌≡◌
 
@@ -25,38 +24,38 @@ pub record StreamIn (A : Type 0) : Type 0 where
   pub in_valid     : Bool
   pub out_ready    : Bool
   pub hw_fault_err : Bool
-  pub data         : A
+  pub payload      : A
 
 pub record StreamOut (B : Type 0) : Type 0 where
   pub out_valid    : Bool
   pub hw_fault_out : Bool
-  pub data         : B
+  pub payload      : B
 
 -- 4. 2-Stage Pipelined Legal Engine State (Stage 0 -> Stage 1, exact latency K = 2)
 pub record Pipe2State : Type 0 where
-  pub s0_valid : Bool
-  pub s0_fault : Bool
-  pub s0_data  : VerdictFrame
-  pub s1_valid : Bool
-  pub s1_fault : Bool
-  pub s1_data  : VerdictFrame
+  pub s0_valid   : Bool
+  pub s0_fault   : Bool
+  pub s0_payload : VerdictFrame
+  pub s1_valid   : Bool
+  pub s1_fault   : Bool
+  pub s1_payload : VerdictFrame
 
 abbrev pub empty_verdict : VerdictFrame
 empty_verdict = record { modality_code = 0; clause_id = 0; penalty_surcharge_cents = 0 }
 
 abbrev pub pipe2_reset : Pipe2State
 pipe2_reset = record {
-  s0_valid = false;
-  s0_fault = false;
-  s0_data  = empty_verdict;
-  s1_valid = false;
-  s1_fault = false;
-  s1_data  = empty_verdict;
+  s0_valid   = false;
+  s0_fault   = false;
+  s0_payload = empty_verdict;
+  s1_valid   = false;
+  s1_fault   = false;
+  s1_payload = empty_verdict;
 }
 
--- Global stall condition: downstream not ready while output holds valid data
+-- Global stall condition: downstream not ready while output holds valid or fault beat
 abbrev pub is_stalled : Pipe2State → StreamIn FactFrame → Bool
-is_stalled st inp = st.s1_valid && not inp.out_ready
+is_stalled st inp = (st.s1_valid || st.s1_fault) && not inp.out_ready
 
 -- Synchronous next-state function with deterministic reset, backpressure hold, and fail-safe fault gating
 abbrev pub pipe2_step : Pipe2State → StreamIn FactFrame → Pipe2State
@@ -66,19 +65,19 @@ pipe2_step st inp =
     (cond (is_stalled st inp)
       st
       (record {
-        s0_valid = inp.in_valid;
-        s0_fault = inp.in_valid && inp.hw_fault_err;
-        s0_data  = cond (inp.in_valid && not inp.hw_fault_err) (eval_verdict_frame inp.data) empty_verdict;
-        s1_valid = st.s0_valid;
-        s1_fault = st.s0_fault;
-        s1_data  = st.s0_data;
+        s0_valid   = inp.in_valid;
+        s0_fault   = inp.in_valid && inp.hw_fault_err;
+        s0_payload = cond (inp.in_valid && not inp.hw_fault_err) (eval_verdict_frame inp.payload) empty_verdict;
+        s1_valid   = st.s0_valid;
+        s1_fault   = st.s0_fault;
+        s1_payload = st.s0_payload;
       }))
 
 abbrev pub pipe2_output : Pipe2State → StreamOut VerdictFrame
 pipe2_output st = record {
   out_valid    = st.s1_valid && not st.s1_fault;
   hw_fault_out = st.s1_fault;
-  data         = cond st.s1_fault empty_verdict st.s1_data;
+  payload      = cond st.s1_fault empty_verdict st.s1_payload;
 }
 
 abbrev pub legal_pipe2_module : SyncHdlModule Pipe2State (StreamIn FactFrame) (StreamOut VerdictFrame)
@@ -99,7 +98,7 @@ pub reset_determinism :
   → pipe2_step st inp ≡ pipe2_reset
 reset_determinism st inp hrst = grind_qf
 
--- Step 044: Backpressure Lossless Hold — when stalled (out_valid && !out_ready) and !rst, state is frozen
+-- Step 044: Backpressure Lossless Hold — when stalled (s1_valid && !out_ready) and !rst, state is frozen
 pub backpressure_preserves_state :
   (st : Pipe2State) (inp : StreamIn FactFrame)
   → inp.rst ≡ false
@@ -109,36 +108,31 @@ pub backpressure_preserves_state :
 backpressure_preserves_state st inp hr hv hnr = grind_qf
 
 -- Step 046 & 047: Exact K=2 Cycle Bounded-Latency Observational Equivalence (MIR == RTL)
--- Launching a valid fault-free FactFrame f at cycle 0, followed by 1 ready cycle (any idle data),
--- produces out_valid = true, hw_fault_out = false, and data == eval_verdict_frame f on cycle 2.
 pub observational_equiv_2cycle :
   (f idle_f : FactFrame)
-  → let beat0 : StreamIn FactFrame = record { rst = false; in_valid = true;  out_ready = true; hw_fault_err = false; data = f } in
-    let beat1 : StreamIn FactFrame = record { rst = false; in_valid = false; out_ready = true; hw_fault_err = false; data = idle_f } in
+  → let beat0 : StreamIn FactFrame = record { rst = false; in_valid = true;  out_ready = true; hw_fault_err = false; payload = f } in
+    let beat1 : StreamIn FactFrame = record { rst = false; in_valid = false; out_ready = true; hw_fault_err = false; payload = idle_f } in
     let st2   : Pipe2State = run_cycles legal_pipe2_module pipe2_reset (beat0 ∷ beat1 ∷ []) in
     let out   : StreamOut VerdictFrame = pipe2_output st2 in
-    (out.out_valid ≡ true) × (out.hw_fault_out ≡ false) × (out.data ≡ eval_verdict_frame f)
+    (out.out_valid ≡ true) × (out.hw_fault_out ≡ false) × (out.payload ≡ eval_verdict_frame f)
 observational_equiv_2cycle f idle_f = (refl, refl, refl)
 
 -- Step 048: Multi-Frame Pipeline Non-Interference (II = 1 back-to-back streaming)
--- Frame f0 at cycle 0 and frame f1 at cycle 1 never corrupt each other:
--- Cycle 2 outputs exact eval_verdict_frame f0; Cycle 3 outputs exact eval_verdict_frame f1.
 pub pipeline_non_interference_ii1 :
   (f0 f1 f2 : FactFrame)
-  → let b0 : StreamIn FactFrame = record { rst = false; in_valid = true;  out_ready = true; hw_fault_err = false; data = f0 } in
-    let b1 : StreamIn FactFrame = record { rst = false; in_valid = true;  out_ready = true; hw_fault_err = false; data = f1 } in
-    let b2 : StreamIn FactFrame = record { rst = false; in_valid = false; out_ready = true; hw_fault_err = false; data = f2 } in
+  → let b0 : StreamIn FactFrame = record { rst = false; in_valid = true;  out_ready = true; hw_fault_err = false; payload = f0 } in
+    let b1 : StreamIn FactFrame = record { rst = false; in_valid = true;  out_ready = true; hw_fault_err = false; payload = f1 } in
+    let b2 : StreamIn FactFrame = record { rst = false; in_valid = false; out_ready = true; hw_fault_err = false; payload = f2 } in
     let st2 : Pipe2State = run_cycles legal_pipe2_module pipe2_reset (b0 ∷ b1 ∷ []) in
     let st3 : Pipe2State = pipe2_step st2 b2 in
-    ((pipe2_output st2).data ≡ eval_verdict_frame f0) × ((pipe2_output st3).data ≡ eval_verdict_frame f1)
+    ((pipe2_output st2).payload ≡ eval_verdict_frame f0) × ((pipe2_output st3).payload ≡ eval_verdict_frame f1)
 pipeline_non_interference_ii1 f0 f1 f2 = (refl, refl)
 
 -- Step 049: Hardware Fault / CRC Error Fail-Safe Guarantee
--- If hw_fault_err is asserted on a valid input frame, output suppresses out_valid and raises hw_fault_out.
 pub failsafe_on_hw_fault :
   (f idle_f : FactFrame)
-  → let b0 : StreamIn FactFrame = record { rst = false; in_valid = true;  out_ready = true; hw_fault_err = true;  data = f } in
-    let b1 : StreamIn FactFrame = record { rst = false; in_valid = false; out_ready = true; hw_fault_err = false; data = idle_f } in
+  → let b0 : StreamIn FactFrame = record { rst = false; in_valid = true;  out_ready = true; hw_fault_err = true;  payload = f } in
+    let b1 : StreamIn FactFrame = record { rst = false; in_valid = false; out_ready = true; hw_fault_err = false; payload = idle_f } in
     let out : StreamOut VerdictFrame = pipe2_output (run_cycles legal_pipe2_module pipe2_reset (b0 ∷ b1 ∷ [])) in
-    (out.out_valid ≡ false) × (out.hw_fault_out ≡ true) × (out.data ≡ empty_verdict)
+    (out.out_valid ≡ false) × (out.hw_fault_out ≡ true) × (out.payload ≡ empty_verdict)
 failsafe_on_hw_fault f idle_f = (refl, refl, refl)

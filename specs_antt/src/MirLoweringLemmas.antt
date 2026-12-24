@@ -4,7 +4,7 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from legal_specs.LegalClauseModel use MAX_SAFE_AMOUNT
-from std.Bool use Bool, cond, false, true
+from std.Bool use cond, false, true
 from std.Path use refl, ◌≡◌
 
 -- Hardware magic multiplier for / 20:

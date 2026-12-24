@@ -1,10 +1,10 @@
 -- specs_antt/src/LegalClauseModel.antt
 -- Phase 3 (Steps 021-030): Machine-checked Deontic Legal Clause Specification in AnTT
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from native.Bool use leb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use refl, sym, ◌∙◌, ◌≡◌
 
 -- 1. Deontic verdict modalities (mutually exclusive & exhaustive)
