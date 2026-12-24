@@ -1,0 +1,81 @@
+// contracts/legal_engine.rt
+// 第四阶段模板：Rattle-HW 可综合硬件子集实现（零堆分配、零 extern、显式具体返回类型以规避 Parser P-03 缺陷）
+
+use specs::legal_clause_model as specs;
+
+// 裁决模态编码（对齐硬件 3-bit 寄存器输出）
+pub const MOD_PERMITTED: u8   = 0;
+pub const MOD_OBLIGATED: u8   = 1;
+pub const MOD_PROHIBITED: u8  = 2;
+pub const MOD_EXEMPT: u8      = 3;
+pub const MOD_OUT_OF_SCOPE: u8 = 4;
+
+pub const THRESHOLD_HIGH_AMOUNT: u64 = 10_000_000;
+pub const MAX_GRACE_DAYS: u32        = 30;
+pub const MAX_SAFE_AMOUNT: u64       = 1_000_000_000_000_000;
+
+#[repr(C)]
+pub struct FactFrame {
+    pub in_jurisdiction: bool,
+    pub amount_cents: u64,
+    pub delay_days: u32,
+    pub has_exemption: bool,
+}
+
+#[repr(C)]
+pub struct VerdictFrame {
+    pub modality_code: u8,
+    pub clause_id: u16,
+    pub penalty_surcharge_cents: u64,
+}
+
+// 辅助定宽罚金计算：通过 requires 编译期消除乘法/加法溢出，无需运行时 panic 检查
+#[total]
+pub fn compute_surcharge(base_cents: u64) -> u64
+    requires { base_cents <= MAX_SAFE_AMOUNT }
+    ensures  { result ≡ base_cents / 20 }
+{
+    base_cents / 20
+}
+
+// 顶层法条判定核心（纯确定性函数，可直接由 mir2hdl 降级为 II=1 流水线 RTL）
+#[total]
+pub fn evaluate_legal_frame(f: &FactFrame) -> VerdictFrame
+    requires { f.amount_cents <= MAX_SAFE_AMOUNT }
+    ensures  {
+        specs::encode_modality(specs::global_verdict_spec(*f)) ≡ result.modality_code
+    }
+{
+    if !f.in_jurisdiction {
+        VerdictFrame {
+            modality_code: MOD_OUT_OF_SCOPE,
+            clause_id: 0,
+            penalty_surcharge_cents: 0,
+        }
+    } else if f.has_exemption {
+        VerdictFrame {
+            modality_code: MOD_EXEMPT,
+            clause_id: 102,
+            penalty_surcharge_cents: 0,
+        }
+    } else if f.amount_cents >= THRESHOLD_HIGH_AMOUNT && f.delay_days > MAX_GRACE_DAYS {
+        let surcharge = compute_surcharge(f.amount_cents);
+        VerdictFrame {
+            modality_code: MOD_PROHIBITED,
+            clause_id: 205,
+            penalty_surcharge_cents: surcharge,
+        }
+    } else if f.amount_cents >= THRESHOLD_HIGH_AMOUNT {
+        VerdictFrame {
+            modality_code: MOD_OBLIGATED,
+            clause_id: 201,
+            penalty_surcharge_cents: 0,
+        }
+    } else {
+        VerdictFrame {
+            modality_code: MOD_PERMITTED,
+            clause_id: 100,
+            penalty_surcharge_cents: 0,
+        }
+    }
+}

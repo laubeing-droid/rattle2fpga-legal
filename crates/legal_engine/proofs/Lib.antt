@@ -1,0 +1,9 @@
+-- crates/legal_engine/proofs/Lib.antt
+-- Rattle crate proof driver using upstream auto tactic ruleset
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub ruleset default_tactic = (auto)

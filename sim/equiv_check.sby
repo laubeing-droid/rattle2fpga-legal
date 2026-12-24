@@ -1,0 +1,19 @@
+[tasks]
+bmc_safety
+prove_induction
+
+[options]
+bmc_safety: mode bmc
+bmc_safety: depth 20
+prove_induction: mode prove
+prove_induction: depth 20
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal -DFORMAL legal_engine_core.sv
+prep -top legal_engine_core
+
+[files]
+legal_engine_core.sv

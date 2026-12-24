@@ -1,0 +1,53 @@
+// contracts/legal_clause_model.antt
+// 第三阶段模板：法条道义逻辑形式化规约与全局无矛盾性定理 (AnTT Dependent Type Theory)
+
+module specs.legal_clause_model
+
+// 1. 道义裁决模态归纳类型（互斥且完备）
+inductive Modality : Type where
+  | Permitted  : Modality   // 法定允许
+  | Obligated  : Modality   // 必须履行（附义务）
+  | Prohibited : Modality   // 明确禁止
+  | Exempt     : Modality   // 但书豁免
+  | OutOfScope : Modality   // 不在管辖适用范围
+
+// 2. 定长无浮点输入事实帧（金额单位：最小货币分 u64，时间单位：纪元秒 u64）
+record FactFrame : Type where
+  in_jurisdiction : Bool
+  amount_cents    : UInt64
+  delay_days      : UInt32
+  has_exemption   : Bool
+
+// 3. 法定常量边界（严防“以上/超过”差一错误）
+def THRESHOLD_HIGH_AMOUNT : UInt64 := 10000000  // 100,000.00（含本数）
+def MAX_GRACE_DAYS        : UInt32 := 30        // 30日宽限期（含本数）
+
+// 4. 黄金判定函数规约（特别法/但书优先于一般禁止条款）
+def global_verdict_spec (f : FactFrame) : Modality :=
+  if not f.in_jurisdiction then
+    Modality.OutOfScope
+  else if f.has_exemption then
+    Modality.Exempt
+  else if (f.amount_cents >= THRESHOLD_HIGH_AMOUNT) && (f.delay_days > MAX_GRACE_DAYS) then
+    Modality.Prohibited
+  else if f.amount_cents >= THRESHOLD_HIGH_AMOUNT then
+    Modality.Obligated
+  else
+    Modality.Permitted
+
+// 5. 全局无矛盾性定理陈述：任意输入不可能同时导出 Obligated 与 Prohibited
+theorem ruleset_consistent (f : FactFrame) :
+  ¬ (global_verdict_spec f ≡ Modality.Obligated ∧ global_verdict_spec f ≡ Modality.Prohibited) :=
+by
+  intro h
+  cases h with
+  | intro h_ob h_pr =>
+    // 由 Modality 构造子不相交性直接导出矛盾
+    contradiction
+
+// 6. 非空真性（Non-Vacuity）可达探针：确保 Prohibited 分支在现实定义域内确实可达
+theorem prohibited_branch_reachable :
+  ∃ (f : FactFrame), global_verdict_spec f ≡ Modality.Prohibited :=
+by
+  exists FactFrame.mk true 20000000 45 false
+  rfl

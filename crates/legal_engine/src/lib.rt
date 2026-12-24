@@ -1,0 +1,85 @@
+// crates/legal_engine/src/lib.rt
+// Authentic Rattle-HW synthesizable legal adjudication crate:
+// - Zero heap allocation, zero extern FFI, zero runtime panic/overflow paths
+// - Explicitly targets x86_64-linux for Rattle proofs and lowers to FPGA RTL via mir2hdl
+#![targets("x86_64-linux")]
+#![total]
+
+pub const MOD_PERMITTED: u8    = 0;
+pub const MOD_OBLIGATED: u8    = 1;
+pub const MOD_PROHIBITED: u8   = 2;
+pub const MOD_EXEMPT: u8       = 3;
+pub const MOD_OUT_OF_SCOPE: u8 = 4;
+
+pub const THRESHOLD_HIGH_AMOUNT: u64 = 10_000_000;
+pub const MAX_GRACE_DAYS: u32        = 30;
+pub const MAX_SAFE_AMOUNT: u64       = 1_000_000_000_000_000;
+
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct FactFrame {
+    pub in_jurisdiction: bool,
+    pub amount_cents: u64,
+    pub delay_days: u32,
+    pub has_exemption: bool,
+}
+
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct VerdictFrame {
+    pub modality_code: u8,
+    pub clause_id: u16,
+    pub penalty_surcharge_cents: u64,
+}
+
+#[total]
+pub fn compute_surcharge(base_cents: u64) -> u64
+    requires { base_cents ≤ types.MAX_SAFE_AMOUNT }
+    ensures  { result ≡ base_cents / 20 }
+{
+    base_cents / 20
+}
+
+#[total]
+pub fn evaluate_legal_frame(f: &FactFrame) -> VerdictFrame
+    requires { f.now.amount_cents ≤ types.MAX_SAFE_AMOUNT }
+    ensures  {
+        let expected = specs.eval_verdict_frame f.now in
+        (result.modality_code ≡ expected.modality_code)
+        × (result.clause_id ≡ expected.clause_id)
+        × (result.penalty_surcharge_cents ≡ expected.penalty_surcharge_cents)
+    }
+{
+    if !f.in_jurisdiction {
+        VerdictFrame {
+            modality_code: MOD_OUT_OF_SCOPE,
+            clause_id: 0,
+            penalty_surcharge_cents: 0,
+        }
+    } else if f.has_exemption {
+        VerdictFrame {
+            modality_code: MOD_EXEMPT,
+            clause_id: 102,
+            penalty_surcharge_cents: 0,
+        }
+    } else if f.amount_cents >= THRESHOLD_HIGH_AMOUNT && f.delay_days > MAX_GRACE_DAYS {
+        let surcharge = compute_surcharge(f.amount_cents);
+        VerdictFrame {
+            modality_code: MOD_PROHIBITED,
+            clause_id: 205,
+            penalty_surcharge_cents: surcharge,
+        }
+    } else if f.amount_cents >= THRESHOLD_HIGH_AMOUNT {
+        VerdictFrame {
+            modality_code: MOD_OBLIGATED,
+            clause_id: 201,
+            penalty_surcharge_cents: 0,
+        }
+    } else {
+        VerdictFrame {
+            modality_code: MOD_PERMITTED,
+            clause_id: 100,
+            penalty_surcharge_cents: 0,
+        }
+    }
+}

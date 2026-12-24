@@ -1,0 +1,291 @@
+//! MIR-HW Intermediate Representation & Rattle MirFile Framing Support (Steps 051-056)
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MirScalarTy {
+    Bool,
+    UInt(u16), // Explicit bit width: 1..=128
+}
+
+impl MirScalarTy {
+    pub fn bit_width(&self) -> u16 {
+        match self {
+            MirScalarTy::Bool => 1,
+            MirScalarTy::UInt(w) => *w,
+        }
+    }
+
+    pub fn sv_type(&self) -> String {
+        let w = self.bit_width();
+        if w == 1 {
+            "logic".to_string()
+        } else {
+            format!("logic [{}:0]", w - 1)
+        }
+    }
+
+    pub fn sv_decl(&self, name: &str) -> String {
+        format!("{} {}", self.sv_type(), name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirField {
+    pub name: String,
+    pub ty: MirScalarTy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl CmpOp {
+    pub fn sv_op(self) -> &'static str {
+        match self {
+            CmpOp::Eq => "==",
+            CmpOp::Ne => "!=",
+            CmpOp::Lt => "<",
+            CmpOp::Le => "<=",
+            CmpOp::Gt => ">",
+            CmpOp::Ge => ">=",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MirExpr {
+    Var(String),
+    ConstBool(bool),
+    ConstUInt { width: u16, value: u128 },
+    Not(Box<MirExpr>),
+    And(Box<MirExpr>, Box<MirExpr>),
+    Or(Box<MirExpr>, Box<MirExpr>),
+    Cmp { op: CmpOp, lhs: Box<MirExpr>, rhs: Box<MirExpr> },
+    Add { width: u16, lhs: Box<MirExpr>, rhs: Box<MirExpr> },
+    Sub { width: u16, lhs: Box<MirExpr>, rhs: Box<MirExpr> },
+    /// Constant division node before Strength Reduction Pass (e.g., `amount_cents / 20`).
+    DivConst { width: u16, dividend: Box<MirExpr>, divisor: u64, max_dividend: u64 },
+    /// Strength-reduced divider-free multiply-shift: `((dividend >> pre_shift) * magic) >> post_shift`.
+    MulShiftConst {
+        width: u16,
+        dividend: Box<MirExpr>,
+        pre_shift: u16,
+        magic: u64,
+        post_shift: u16,
+    },
+    /// Static bounded ROM lookup (index verified `< entries.len()` in Rattle).
+    LutLookup { table_name: String, index: Box<MirExpr>, out_width: u16 },
+    /// Latch-free conditional MUX.
+    Mux { cond: Box<MirExpr>, then_val: Box<MirExpr>, else_val: Box<MirExpr> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirConstantLut {
+    pub name: String,
+    pub elem_width: u16,
+    pub entries: Vec<u64>,
+}
+
+/// Compile-time bounded reduction loop unrolled by Static Loop Unroller Pass (Step 056).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirBoundedAccumLoop {
+    pub result_name: String,
+    pub elem_width: u16,
+    pub input_vars: Vec<String>,
+    pub max_items: usize,
+}
+
+/// Priority branch rule representing an `if / else if` arm in Rattle MIR DAG CFG.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirBranchRule {
+    pub label: String,
+    pub condition: MirExpr,
+    pub assignments: Vec<(String, MirExpr)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirModuleSpec {
+    pub module_name: String,
+    pub spec_version_tag: String,
+    pub pipeline_stages: usize,
+    pub target_freq_mhz: u32,
+    pub inputs: Vec<MirField>,
+    pub outputs: Vec<MirField>,
+    pub default_outputs: Vec<(String, MirExpr)>,
+    pub rules: Vec<MirBranchRule>,
+    pub luts: Vec<MirConstantLut>,
+    pub bounded_loops: Vec<MirBoundedAccumLoop>,
+    pub max_safe_amount: u64,
+    pub threshold_high_amount: u64,
+    pub max_grace_days: u32,
+    pub contains_heap_alloc: bool,
+    pub contains_unbounded_loop: bool,
+    pub contains_extern_ffi: bool,
+    pub contains_recursion: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackedFieldOffset {
+    pub name: String,
+    pub bit_width: u16,
+    pub lsb: u16,
+    pub msb: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterBitMap {
+    pub input_total_bits: u16,
+    pub output_total_bits: u16,
+    pub input_fields: Vec<PackedFieldOffset>,
+    pub output_fields: Vec<PackedFieldOffset>,
+}
+
+/// Rattle binary `MirFile` framing verification (`rattle/compiler/encoding/src/file.rt`):
+/// Every Rattle `MirFile` appends an 8-byte checksum trailer over its encoded payload.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MirFileFrameError {
+    TooShort,
+    EmptyPayload,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RattleMirFrame<'a> {
+    pub payload: &'a [u8],
+    pub stored_checksum: u64,
+}
+
+pub fn inspect_rattle_mir_frame(bytes: &[u8]) -> Result<RattleMirFrame<'_>, MirFileFrameError> {
+    if bytes.len() < 8 {
+        return Err(MirFileFrameError::TooShort);
+    }
+    let split = bytes.len() - 8;
+    let (payload, trailer) = bytes.split_at(split);
+    if payload.is_empty() {
+        return Err(MirFileFrameError::EmptyPayload);
+    }
+    let mut sum_bytes = [0u8; 8];
+    sum_bytes.copy_from_slice(trailer);
+    Ok(RattleMirFrame {
+        payload,
+        stored_checksum: u64::from_le_bytes(sum_bytes),
+    })
+}
+
+/// Build the canonical MIR-HW specification corresponding to `crates/legal_engine/src/lib.rt`.
+pub fn legal_engine_pilot_mir(
+    pipeline_stages: usize,
+    threshold_high_amount: u64,
+    max_grace_days: u32,
+    max_safe_amount: u64,
+) -> MirModuleSpec {
+    MirModuleSpec {
+        module_name: "legal_engine_core".to_string(),
+        spec_version_tag: "spec-v1.0-frozen".to_string(),
+        pipeline_stages,
+        target_freq_mhz: 100,
+        inputs: vec![
+            MirField { name: "in_jurisdiction".into(), ty: MirScalarTy::Bool },
+            MirField { name: "amount_cents".into(), ty: MirScalarTy::UInt(64) },
+            MirField { name: "delay_days".into(), ty: MirScalarTy::UInt(32) },
+            MirField { name: "has_exemption".into(), ty: MirScalarTy::Bool },
+        ],
+        outputs: vec![
+            MirField { name: "modality_code".into(), ty: MirScalarTy::UInt(8) },
+            MirField { name: "clause_id".into(), ty: MirScalarTy::UInt(16) },
+            MirField { name: "penalty_surcharge_cents".into(), ty: MirScalarTy::UInt(64) },
+        ],
+        default_outputs: vec![
+            ("modality_code".into(), MirExpr::ConstUInt { width: 8, value: 0 }),
+            ("clause_id".into(), MirExpr::ConstUInt { width: 16, value: 100 }),
+            ("penalty_surcharge_cents".into(), MirExpr::ConstUInt { width: 64, value: 0 }),
+        ],
+        rules: vec![
+            MirBranchRule {
+                label: "OutOfScope".into(),
+                condition: MirExpr::Not(Box::new(MirExpr::Var("in_jurisdiction".into()))),
+                assignments: vec![
+                    ("modality_code".into(), MirExpr::ConstUInt { width: 8, value: 4 }),
+                    ("clause_id".into(), MirExpr::ConstUInt { width: 16, value: 0 }),
+                    ("penalty_surcharge_cents".into(), MirExpr::ConstUInt { width: 64, value: 0 }),
+                ],
+            },
+            MirBranchRule {
+                label: "Exempt".into(),
+                condition: MirExpr::Var("has_exemption".into()),
+                assignments: vec![
+                    ("modality_code".into(), MirExpr::ConstUInt { width: 8, value: 3 }),
+                    ("clause_id".into(), MirExpr::ConstUInt { width: 16, value: 102 }),
+                    ("penalty_surcharge_cents".into(), MirExpr::ConstUInt { width: 64, value: 0 }),
+                ],
+            },
+            MirBranchRule {
+                label: "Prohibited".into(),
+                condition: MirExpr::And(
+                    Box::new(MirExpr::Cmp {
+                        op: CmpOp::Ge,
+                        lhs: Box::new(MirExpr::Var("amount_cents".into())),
+                        rhs: Box::new(MirExpr::ConstUInt {
+                            width: 64,
+                            value: threshold_high_amount as u128,
+                        }),
+                    }),
+                    Box::new(MirExpr::Cmp {
+                        op: CmpOp::Gt,
+                        lhs: Box::new(MirExpr::Var("delay_days".into())),
+                        rhs: Box::new(MirExpr::ConstUInt {
+                            width: 32,
+                            value: max_grace_days as u128,
+                        }),
+                    }),
+                ),
+                assignments: vec![
+                    ("modality_code".into(), MirExpr::ConstUInt { width: 8, value: 2 }),
+                    ("clause_id".into(), MirExpr::ConstUInt { width: 16, value: 205 }),
+                    (
+                        "penalty_surcharge_cents".into(),
+                        MirExpr::DivConst {
+                            width: 64,
+                            dividend: Box::new(MirExpr::Var("amount_cents".into())),
+                            divisor: 20,
+                            max_dividend: max_safe_amount,
+                        },
+                    ),
+                ],
+            },
+            MirBranchRule {
+                label: "Obligated".into(),
+                condition: MirExpr::Cmp {
+                    op: CmpOp::Ge,
+                    lhs: Box::new(MirExpr::Var("amount_cents".into())),
+                    rhs: Box::new(MirExpr::ConstUInt {
+                        width: 64,
+                        value: threshold_high_amount as u128,
+                    }),
+                },
+                assignments: vec![
+                    ("modality_code".into(), MirExpr::ConstUInt { width: 8, value: 1 }),
+                    ("clause_id".into(), MirExpr::ConstUInt { width: 16, value: 201 }),
+                    ("penalty_surcharge_cents".into(), MirExpr::ConstUInt { width: 64, value: 0 }),
+                ],
+            },
+        ],
+        luts: vec![MirConstantLut {
+            name: "CLAUSE_RATE_BPS_LUT".into(),
+            elem_width: 16,
+            entries: vec![0, 0, 500, 0, 0], // Modality 2 -> 500 bps (5%)
+        }],
+        bounded_loops: vec![],
+        max_safe_amount,
+        threshold_high_amount,
+        max_grace_days,
+        contains_heap_alloc: false,
+        contains_unbounded_loop: false,
+        contains_extern_ffi: false,
+        contains_recursion: false,
+    }
+}

@@ -1,0 +1,7 @@
+[package]
+name = "legal_ref_x86"
+version = "0.1.0"
+edition = "2021"
+description = "x86-64 golden reference kernel, host requires-guard driver, CRC-8 frame codec, and parity vector generator"
+
+[dependencies]

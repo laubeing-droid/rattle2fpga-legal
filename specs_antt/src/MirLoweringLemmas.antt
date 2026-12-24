@@ -1,0 +1,92 @@
+-- specs_antt/src/MirLoweringLemmas.antt
+-- Phase 6-7 (Step 065): Semantic preservation lemmas for mir2hdl hardware lowering passes
+-- Proves constant division strength reduction (/ 20 -> multiply-shift) is bit-exact over MAX_SAFE_AMOUNT
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from legal_specs.LegalClauseModel use MAX_SAFE_AMOUNT
+from std.Bool use Bool, cond, false, true
+from std.Path use refl, ◌≡◌
+
+-- Hardware magic multiplier for / 20:
+-- 20 = 4 * 5; M = (2^50 + 1) / 5 = 225179981368525; 2^50 = 1125899906842624
+abbrev pub DIV20_MAGIC : ℕ
+DIV20_MAGIC = 225179981368525
+
+abbrev pub DIV20_SHIFT_POW2 : ℕ
+DIV20_SHIFT_POW2 = 1125899906842624
+
+-- Fundamental identity: 5 * DIV20_MAGIC = 2^50 + 1
+pub div20_magic_identity : 5 * DIV20_MAGIC ≡ DIV20_SHIFT_POW2 + 1
+div20_magic_identity = refl
+
+-- Multiplier-free 6-adder shift-add expansion of `q * 0xCCCC_CCCC_CCCD`:
+-- a1 = 3*q, a2 = 0x33*q, a3 = 0x3333*q, a4 = 0x33333333*q, a5 = 0x333333333333*q, prod = 4*a5 + q
+abbrev pub shift_add_div20_prod : ℕ → ℕ
+shift_add_div20_prod q =
+  let a1 : ℕ = q * 2 + q in
+  let a2 : ℕ = a1 * 16 + a1 in
+  let a3 : ℕ = a2 * 256 + a2 in
+  let a4 : ℕ = a3 * 65536 + a3 in
+  let a5 : ℕ = a4 * 65536 + a3 in
+  a5 * 4 + q
+
+pub shift_add_eq_mul_magic : (q : ℕ) → shift_add_div20_prod q ≡ q * DIV20_MAGIC
+shift_add_eq_mul_magic q = omega
+
+-- Hardware multiply-shift lowering of `x / 20` (zero hardware dividers and zero multipliers!)
+abbrev pub hw_div20 : ℕ → ℕ
+hw_div20 x = ((x / 4) * DIV20_MAGIC) / DIV20_SHIFT_POW2
+
+-- Helper: exact division by 5 via multiply-shift for q <= 250_000_000_000_000
+pub hw_div5_exact :
+  (q : ℕ) → q ≤ 250000000000000 → (q * DIV20_MAGIC) / DIV20_SHIFT_POW2 ≡ q / 5
+hw_div5_exact q hq =
+  let k : ℕ = q / 5 in
+  let r : ℕ = q % 5 in
+  let qr : q ≡ 5 * k + r = grind in
+  let hr : r < 5 = grind in
+  let hk : k ≤ 50000000000000 = omega in
+  let rem_bound : k + r * DIV20_MAGIC < DIV20_SHIFT_POW2 = omega in
+  let prod_eq : q * DIV20_MAGIC ≡ k * DIV20_SHIFT_POW2 + (k + r * DIV20_MAGIC) = omega in
+  grind
+
+-- Helper: (x / 4) / 5 == x / 20 for all natural numbers x
+pub div4_div5_eq_div20 : (x : ℕ) → (x / 4) / 5 ≡ x / 20
+div4_div5_eq_div20 x =
+  let q : ℕ = x / 20 in
+  let r : ℕ = x % 20 in
+  let xr : x ≡ 20 * q + r = grind in
+  let hr : r < 20 = grind in
+  let r4 : r / 4 < 5 = omega in
+  let x4 : x / 4 ≡ 5 * q + r / 4 = grind in
+  grind
+
+-- Main Strength Reduction Soundness Theorem:
+-- For every valid amount <= MAX_SAFE_AMOUNT (10^15), hardware multiply-shift equals exact x / 20
+pub hw_div20_sound :
+  (x : ℕ) → x ≤ MAX_SAFE_AMOUNT → hw_div20 x ≡ x / 20
+hw_div20_sound x hx =
+  let q : ℕ = x / 4 in
+  let hq : q ≤ 250000000000000 = omega in
+  let step1 : hw_div20 x ≡ q / 5 = hw_div5_exact q hq in
+  let step2 : q / 5 ≡ x / 20 = div4_div5_eq_div20 x in
+  grind
+
+-- Overflow-freedom: 48-bit * 48-bit product fits strictly inside 96-bit unsigned hardware wire
+pub hw_div20_intermediate_fits_96bit :
+  (x : ℕ) → x ≤ MAX_SAFE_AMOUNT → (x / 4) * DIV20_MAGIC < 79228162514264337593543950336
+hw_div20_intermediate_fits_96bit x hx = omega
+
+-- Surcharge result fits comfortably in 64-bit output bus
+pub surcharge_fits_u64 :
+  (x : ℕ) → x ≤ MAX_SAFE_AMOUNT → hw_div20 x ≤ 50000000000000
+surcharge_fits_u64 x hx =
+  let eq : hw_div20 x ≡ x / 20 = hw_div20_sound x hx in
+  omega
+
+-- If-Conversion MUX preservation: conditional assignment semantics match branch evaluation
+pub mux_priority_true {ℓ} : {A : Type ℓ} (a b : A) → cond true a b ≡ a
+mux_priority_true a b = refl
+
+pub mux_priority_false {ℓ} : {A : Type ℓ} (a b : A) → cond false a b ≡ b
+mux_priority_false a b = refl

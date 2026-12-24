@@ -1,0 +1,7 @@
+[package]
+name = "mir2hdl"
+version = "0.1.0"
+edition = "2021"
+description = "Verified-subset Rattle MIR to Synthesizable SystemVerilog Lowering Prototype"
+
+[dependencies]

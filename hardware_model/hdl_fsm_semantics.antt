@@ -1,0 +1,33 @@
+// hardware_model/hdl_fsm_semantics.antt
+// 第五阶段模板：替代官方 x86-model 的 FPGA 同步时钟有限状态机语义模型 (hdl-model)
+
+module hardware_model.hdl_fsm_semantics
+
+// 1. 通用同步流水线模块数学抽象
+record SyncHdlModule (State InBus OutBus : Type) : Type where
+  reset_state : State
+  step_fn     : State -> InBus -> State
+  output_fn   : State -> OutBus
+
+// 2. 多拍时钟步进轨迹函数（以离散时钟沿 Nat 归纳）
+def run_cycles {S I O : Type} (m : SyncHdlModule S I O) (s0 : S) : List I -> S
+  | []        => s0
+  | (x :: xs) => run_cycles m (m.step_fn s0 x) xs
+
+// 3. Valid-Ready 流式握手帧封装
+record StreamBeat (Payload : Type) : Type where
+  valid : Bool
+  data  : Payload
+
+// 4. 核心观测等价定理骨架（MIR 纯函数规约 ≈ K 拍固定延迟 RTL 流水线输出）
+def ObservationalEquiv
+  {Fact Verdict S : Type}
+  (mir_eval : Fact -> Verdict)
+  (rtl_mod  : SyncHdlModule S (StreamBeat Fact) (StreamBeat Verdict))
+  (latency_k : Nat) : Prop :=
+  ∀ (f : Fact) (idle_filler : List (StreamBeat Fact)),
+    idle_filler.length ≡ latency_k ->
+    (∀ b ∈ idle_filler, b.valid ≡ false) ->
+    let s_after := run_cycles rtl_mod rtl_mod.reset_state (StreamBeat.mk true f :: idle_filler)
+    let out_beat := rtl_mod.output_fn s_after
+    out_beat.valid ≡ true ∧ out_beat.data ≡ mir_eval f

@@ -1,0 +1,205 @@
+-- specs_antt/src/LegalClauseModel.antt
+-- Phase 3 (Steps 021-030): Machine-checked Deontic Legal Clause Specification in AnTT
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- 1. Deontic verdict modalities (mutually exclusive & exhaustive)
+pub data Modality : Type 0 where
+  Permitted  : Modality
+  Obligated  : Modality
+  Prohibited : Modality
+  Exempt     : Modality
+  OutOfScope : Modality
+
+-- 2. Fixed-width integer/boolean input fact frame (no floating-point nondeterminism)
+pub record FactFrame : Type 0 where
+  pub in_jurisdiction : Bool
+  pub amount_cents    : ℕ
+  pub delay_days      : ℕ
+  pub has_exemption   : Bool
+
+-- 3. Fixed-width verdict frame matching hardware output bus
+pub record VerdictFrame : Type 0 where
+  pub modality_code           : ℕ
+  pub clause_id               : ℕ
+  pub penalty_surcharge_cents : ℕ
+
+-- 4. Statutory constants (inclusive thresholds to prevent off-by-one errors)
+abbrev pub THRESHOLD_HIGH_AMOUNT : ℕ
+THRESHOLD_HIGH_AMOUNT = 10000000
+
+abbrev pub MAX_GRACE_DAYS : ℕ
+MAX_GRACE_DAYS = 30
+
+abbrev pub MAX_SAFE_AMOUNT : ℕ
+MAX_SAFE_AMOUNT = 1000000000000000
+
+-- 5. Hardware 3-bit/8-bit register encoding for Modality
+abbrev pub encode_modality : Modality → ℕ
+encode_modality Permitted  = 0
+encode_modality Obligated  = 1
+encode_modality Prohibited = 2
+encode_modality Exempt     = 3
+encode_modality OutOfScope = 4
+
+-- 6. Golden legal specification (Lex Specialis / proviso priority lattice)
+-- Priority order: OutOfScope > Exempt > Prohibited > Obligated > Permitted
+abbrev pub global_verdict_spec : FactFrame → Modality
+global_verdict_spec f =
+  cond f.in_jurisdiction
+    (cond f.has_exemption
+      Exempt
+      (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents && ltb MAX_GRACE_DAYS f.delay_days)
+        Prohibited
+        (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents)
+          Obligated
+          Permitted)))
+    OutOfScope
+
+-- 7. Full verdict frame specification including statutory ClauseID and 5% surcharge
+abbrev pub eval_verdict_frame : FactFrame → VerdictFrame
+eval_verdict_frame f =
+  cond f.in_jurisdiction
+    (cond f.has_exemption
+      (record { modality_code = 3; clause_id = 102; penalty_surcharge_cents = 0 })
+      (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents && ltb MAX_GRACE_DAYS f.delay_days)
+        (record { modality_code = 2; clause_id = 205; penalty_surcharge_cents = f.amount_cents / 20 })
+        (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents)
+          (record { modality_code = 1; clause_id = 201; penalty_surcharge_cents = 0 })
+          (record { modality_code = 0; clause_id = 100; penalty_surcharge_cents = 0 }))))
+    (record { modality_code = 4; clause_id = 0; penalty_surcharge_cents = 0 })
+
+-- ============================================================================
+-- Theorems (Steps 023-029): Consistency, Determinism, Priority, Boundaries,
+-- Encoding Soundness, and Non-Vacuity Reachability Probes
+-- ============================================================================
+
+-- Step 022 / 027: Global consistency — no fact frame is simultaneously Obligated and Prohibited
+pub ruleset_consistent :
+  (f : FactFrame) → ¬ ((global_verdict_spec f ≡ Obligated) × (global_verdict_spec f ≡ Prohibited))
+ruleset_consistent f h = cc (sym h.0 ∙ h.1)
+
+-- Step 028: Determinism — unique verdict for every input
+pub spec_deterministic :
+  (f : FactFrame) (m1 m2 : Modality)
+  → global_verdict_spec f ≡ m1 → global_verdict_spec f ≡ m2 → m1 ≡ m2
+spec_deterministic f m1 m2 p1 p2 = sym p1 ∙ p2
+
+-- Step 022: Encoding soundness — range bound (<= 4) and injectivity
+pub encode_modality_bounded : (m : Modality) → encode_modality m ≤ 4
+encode_modality_bounded Permitted  = omega
+encode_modality_bounded Obligated  = omega
+encode_modality_bounded Prohibited = omega
+encode_modality_bounded Exempt     = omega
+encode_modality_bounded OutOfScope = omega
+
+pub encode_modality_injective :
+  (m1 m2 : Modality) → encode_modality m1 ≡ encode_modality m2 → m1 ≡ m2
+encode_modality_injective Permitted  Permitted  _ = refl
+encode_modality_injective Permitted  Obligated  h = absurd omega
+encode_modality_injective Permitted  Prohibited h = absurd omega
+encode_modality_injective Permitted  Exempt     h = absurd omega
+encode_modality_injective Permitted  OutOfScope h = absurd omega
+encode_modality_injective Obligated  Permitted  h = absurd omega
+encode_modality_injective Obligated  Obligated  _ = refl
+encode_modality_injective Obligated  Prohibited h = absurd omega
+encode_modality_injective Obligated  Exempt     h = absurd omega
+encode_modality_injective Obligated  OutOfScope h = absurd omega
+encode_modality_injective Prohibited Permitted  h = absurd omega
+encode_modality_injective Prohibited Obligated  h = absurd omega
+encode_modality_injective Prohibited Prohibited _ = refl
+encode_modality_injective Prohibited Exempt     h = absurd omega
+encode_modality_injective Prohibited OutOfScope h = absurd omega
+encode_modality_injective Exempt     Permitted  h = absurd omega
+encode_modality_injective Exempt     Obligated  h = absurd omega
+encode_modality_injective Exempt     Prohibited h = absurd omega
+encode_modality_injective Exempt     Exempt     _ = refl
+encode_modality_injective Exempt     OutOfScope h = absurd omega
+encode_modality_injective OutOfScope Permitted  h = absurd omega
+encode_modality_injective OutOfScope Obligated  h = absurd omega
+encode_modality_injective OutOfScope Prohibited h = absurd omega
+encode_modality_injective OutOfScope Exempt     h = absurd omega
+encode_modality_injective OutOfScope OutOfScope _ = refl
+
+-- Step 028: Full verdict frame modality_code always equals encode_modality (global_verdict_spec f)
+pub eval_matches_spec :
+  (f : FactFrame) → (eval_verdict_frame f).modality_code ≡ encode_modality (global_verdict_spec f)
+eval_matches_spec f = grind_qf
+
+-- Step 023: Jurisdiction decidability & OutOfScope safety
+pub jurisdiction_decidable :
+  (f : FactFrame) → (f.in_jurisdiction ≡ true) ⊎ (f.in_jurisdiction ≡ false)
+jurisdiction_decidable f =
+  elim f.in_jurisdiction as (λ b. (b ≡ true) ⊎ (b ≡ false)) [
+    true  ↦ inl refl
+  | false ↦ inr refl
+  ]
+
+pub out_of_scope_when_outside_jurisdiction :
+  (f : FactFrame) → f.in_jurisdiction ≡ false → global_verdict_spec f ≡ OutOfScope
+out_of_scope_when_outside_jurisdiction f h = grind_qf
+
+-- Step 025: Lex Specialis — valid exemption strictly overrides prohibition even for high overdue amounts
+pub exemption_overrides_prohibition :
+  (f : FactFrame)
+  → f.in_jurisdiction ≡ true
+  → f.has_exemption ≡ true
+  → global_verdict_spec f ≡ Exempt
+exemption_overrides_prohibition f hj he = grind_qf
+
+-- Step 024: Statutory threshold boundary proofs (no off-by-one errors)
+-- Exact threshold (10_000_000) with exact grace period (30 days) => Obligated (not Prohibited)
+pub boundary_exact_grace_is_obligated :
+  global_verdict_spec (record { in_jurisdiction = true; amount_cents = 10000000; delay_days = 30; has_exemption = false })
+  ≡ Obligated
+boundary_exact_grace_is_obligated = refl
+
+-- Exact threshold (10_000_000) with grace period + 1 (31 days) => Prohibited
+pub boundary_overdue_by_one_is_prohibited :
+  global_verdict_spec (record { in_jurisdiction = true; amount_cents = 10000000; delay_days = 31; has_exemption = false })
+  ≡ Prohibited
+boundary_overdue_by_one_is_prohibited = refl
+
+-- Threshold - 1 (9_999_999) with overdue (31 days) => Permitted
+pub boundary_below_threshold_is_permitted :
+  global_verdict_spec (record { in_jurisdiction = true; amount_cents = 9999999; delay_days = 31; has_exemption = false })
+  ≡ Permitted
+boundary_below_threshold_is_permitted = refl
+
+-- Step 026: Statutory time window arithmetic overflow-freedom within 64-bit epoch bounds
+pub time_window_no_overflow :
+  (event_day grace_days : ℕ)
+  → event_day ≤ 1000000000
+  → grace_days ≤ MAX_GRACE_DAYS
+  → event_day + grace_days < 4294967296
+time_window_no_overflow event_day grace_days he hg = omega
+
+-- Step 029: Non-Vacuity Reachability Probes — ALL 5 verdict branches are constructively reachable
+pub reachable_out_of_scope :
+  (f : FactFrame) × (f.amount_cents ≤ MAX_SAFE_AMOUNT) × (global_verdict_spec f ≡ OutOfScope)
+reachable_out_of_scope =
+  (record { in_jurisdiction = false; amount_cents = 50000000; delay_days = 60; has_exemption = false }, omega, refl)
+
+pub reachable_exempt :
+  (f : FactFrame) × (f.amount_cents ≤ MAX_SAFE_AMOUNT) × (global_verdict_spec f ≡ Exempt)
+reachable_exempt =
+  (record { in_jurisdiction = true; amount_cents = 50000000; delay_days = 60; has_exemption = true }, omega, refl)
+
+pub reachable_prohibited :
+  (f : FactFrame) × (f.amount_cents ≤ MAX_SAFE_AMOUNT) × (global_verdict_spec f ≡ Prohibited)
+reachable_prohibited =
+  (record { in_jurisdiction = true; amount_cents = 20000000; delay_days = 45; has_exemption = false }, omega, refl)
+
+pub reachable_obligated :
+  (f : FactFrame) × (f.amount_cents ≤ MAX_SAFE_AMOUNT) × (global_verdict_spec f ≡ Obligated)
+reachable_obligated =
+  (record { in_jurisdiction = true; amount_cents = 10000000; delay_days = 30; has_exemption = false }, omega, refl)
+
+pub reachable_permitted :
+  (f : FactFrame) × (f.amount_cents ≤ MAX_SAFE_AMOUNT) × (global_verdict_spec f ≡ Permitted)
+reachable_permitted =
+  (record { in_jurisdiction = true; amount_cents = 5000000; delay_days = 0; has_exemption = false }, omega, refl)

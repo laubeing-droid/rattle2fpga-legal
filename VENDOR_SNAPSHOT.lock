@@ -1,0 +1,16 @@
+# Upstream Toolchain & Formal Verification Snapshot Lock
+# Generated for deterministic reproducibility (Step 001 / Step 010)
+
+UPSTREAM_REPO=https://github.com/anthropics/rattle
+UPSTREAM_COMMIT_SHA=3237c1496bb7566637d2bacf51c67d8c984d4e56
+UPSTREAM_LICENSE=Apache-2.0
+UPSTREAM_NOTICE="Research preview — unmaintained, unaudited; all claims bounded by docs/TCB_Threat_Model_and_Parser_Pitfalls.md"
+
+ANTT_RUST_TOOLCHAIN=nightly-2026-08-15
+SBY_REPO=https://github.com/YosysHQ/sby
+SBY_VERSION=v0.72
+VERILATOR_VERSION=5.020
+YOSYS_VERSION=0.33
+Z3_VERSION=4.8.12
+NEXTPNR_ECP5_VERSION=0.6
+FPGA_TRELLIS_VERSION=1.4

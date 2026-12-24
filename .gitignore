@@ -1,0 +1,20 @@
+# Rust / Cargo
+target/
+**/target/
+
+# AnTT cache
+.antt-cache/
+**/.antt-cache/
+
+# Generated RTL, Formal & Simulation artifacts
+rtl_out/
+sim/obj_dir/
+sim/build/
+sim/equiv_check*/
+sim/miter_check*/
+sim/backpressure_check*/
+sim/*.vcd
+sim/*.fst
+sim/*.dat
+fpga/build/
+*.log

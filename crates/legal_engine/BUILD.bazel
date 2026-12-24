@@ -1,0 +1,6 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "legal_engine",
+    deps = ["@rattle//library/core"],
+)

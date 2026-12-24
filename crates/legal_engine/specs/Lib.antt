@@ -1,0 +1,43 @@
+-- crates/legal_engine/specs/Lib.antt
+-- Rattle crate-integrated AnTT specification aligned with specs_antt/src/LegalClauseModel.antt
+
+from Rattle.legal_engine.types use FactFrame, MAX_GRACE_DAYS, THRESHOLD_HIGH_AMOUNT, VerdictFrame
+from RattleGenerated.Prelude use Bool, cond, false, leb, ltb, true, ℕ, ◌&&◌, ◌/◌
+
+pub data Modality : Type 0 where
+  Permitted  : Modality
+  Obligated  : Modality
+  Prohibited : Modality
+  Exempt     : Modality
+  OutOfScope : Modality
+
+abbrev pub encode_modality : Modality → ℕ
+encode_modality Permitted  = 0
+encode_modality Obligated  = 1
+encode_modality Prohibited = 2
+encode_modality Exempt     = 3
+encode_modality OutOfScope = 4
+
+abbrev pub global_verdict_spec : FactFrame → Modality
+global_verdict_spec f =
+  cond f.in_jurisdiction
+    (cond f.has_exemption
+      Exempt
+      (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents && ltb MAX_GRACE_DAYS f.delay_days)
+        Prohibited
+        (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents)
+          Obligated
+          Permitted)))
+    OutOfScope
+
+abbrev pub eval_verdict_frame : FactFrame → VerdictFrame
+eval_verdict_frame f =
+  cond f.in_jurisdiction
+    (cond f.has_exemption
+      (record { modality_code = 3; clause_id = 102; penalty_surcharge_cents = 0 })
+      (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents && ltb MAX_GRACE_DAYS f.delay_days)
+        (record { modality_code = 2; clause_id = 205; penalty_surcharge_cents = f.amount_cents / 20 })
+        (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents)
+          (record { modality_code = 1; clause_id = 201; penalty_surcharge_cents = 0 })
+          (record { modality_code = 0; clause_id = 100; penalty_surcharge_cents = 0 }))))
+    (record { modality_code = 4; clause_id = 0; penalty_surcharge_cents = 0 })

@@ -1,0 +1,8 @@
+{
+  "name": "legal_specs",
+  "mounts": {
+    "std": ".antt_lib",
+    "native": ".antt_lib/native"
+  },
+  "native-extensions": ["nat"]
+}

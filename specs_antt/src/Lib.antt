@@ -1,0 +1,6 @@
+-- specs_antt/src/Lib.antt
+-- Root module of the machine-checked legal specification and HDL semantics library
+
+pub mod LegalClauseModel
+pub mod MirLoweringLemmas
+pub mod HdlFsmSemantics
