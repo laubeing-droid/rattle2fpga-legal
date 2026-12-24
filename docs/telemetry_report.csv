@@ -1,7 +1,12 @@
 metric,status,value_ms_or_mhz,detail
-ci_static_gates,PASS,54.66,0 violations
-antt_proof_nocache,PASS,1747.16,67 admitted / 0 rejected
-mir2hdl_lowering_k2,PASS,43.48,10 artifacts
+ci_static_gates,PASS,105.51,0 violations
+antt_proof_nocache,PASS,4002.61,5 modules / 200 admitted / 0 rejected
+mir2hdl_lowering_k2,PASS,81.51,10 artifacts
+mir2hdl_dag_tmr,PASS,55.69,"mir2hdl [dag] emitted rtl_out/dag_tmr/legal_pkg.sv and rtl_out/dag_tmr/dag_verdict_gen.sv (rules=5, saved_bits=72, cse=true, tmr=true)"
+differential_rule_fuzzer,PASS,1156.03,"[PASS] 125,000 P0-P4 full-stack differential fuzzing checks passed (0 mismatches)!"
+vcd_legal_case_lifter,PASS,47.91,self-test PASS
 ecp5_single_k2_fmax_mhz,PASS,127.44,"{'LUT4': 326, 'CCU2C': 274, 'TRELLIS_FF': 175, 'PFUMX': 67, 'L6MUX21': 40}"
 ecp5_single_k3_fmax_mhz,PASS,152.14,"{'LUT4': 339, 'CCU2C': 274, 'TRELLIS_FF': 356, 'PFUMX': 73, 'L6MUX21': 45}"
 ecp5_quad_rr4_k2_fmax_mhz,PASS,125.28,"{'LUT4': 4369, 'CCU2C': 625, 'TRELLIS_FF': 704, 'PFUMX': 2035, 'L6MUX21': 1467}"
+ecp5_dag_verdict_fmax_mhz,PASS,282.73,"{'LUT4': 354, 'CCU2C': 227, 'TRELLIS_FF': 65, 'MULT18X18D': 9, 'PFUMX': 42, 'L6MUX21': 21}"
+ecp5_rob_ab_tmr_fmax_mhz,PASS,157.93,"{'LUT4': 330, 'CCU2C': 124, 'TRELLIS_FF': 60, 'PFUMX': 87, 'L6MUX21': 38}"

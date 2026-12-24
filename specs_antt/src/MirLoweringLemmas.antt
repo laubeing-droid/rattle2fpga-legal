@@ -1,11 +1,23 @@
 -- specs_antt/src/MirLoweringLemmas.antt
--- Phase 6-7 (Step 065): Semantic preservation lemmas for mir2hdl hardware lowering passes
--- Proves constant division strength reduction (/ 20 -> multiply-shift) is bit-exact over MAX_SAFE_AMOUNT
+-- Phase 6-7 (Step 065) & P0-P4 Full-Stack Lowering Certificates (C1/C2/M3):
+-- Semantic preservation lemmas for mir2hdl hardware lowering passes:
+--   - Legacy /20 shift-add & 50-bit multiply-shift soundness over MAX_SAFE_AMOUNT
+--   - [C2] InputGuard bitwidth narrowing soundness (44-bit amount, 12-bit delay)
+--   - [C1] Granlund-Montgomery constant division certificates:
+--          `div20_narrow96_exact` (x < 2^44), `div20_full_u64_exact` (x < 2^64),
+--          `div100_narrow96_exact` (x < 2^44)
+--   - [M3] TMR majority voter SEU single-fault masking (Bool and arbitrary-width bitwise Nat)
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from legal_specs.LegalClauseModel use MAX_SAFE_AMOUNT
-from std.Bool use cond, false, true
-from std.Path use refl, ◌≡◌
+from native.Bits use
+    eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-bit_xor
+from std.Bool use Bool, cond, false, true, xor, ◌&&◌, ◌||◌
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- ============================================================================
+-- 1. Baseline / 20 shift-add & 50-bit multiply-shift certificates
+-- ============================================================================
 
 -- Hardware magic multiplier for / 20:
 -- 20 = 4 * 5; M = (2^50 + 1) / 5 = 225179981368525; 2^50 = 1125899906842624
@@ -90,3 +102,190 @@ mux_priority_true a b = refl
 
 pub mux_priority_false {ℓ} : {A : Type ℓ} (a b : A) → cond false a b ≡ b
 mux_priority_false a b = refl
+
+-- ============================================================================
+-- 2. [C2] InputGuard Interior Bitwidth Narrowing Soundness (44-bit / 12-bit)
+-- ============================================================================
+
+abbrev pub MAX_AMOUNT_CENTS_44 : ℕ
+MAX_AMOUNT_CENTS_44 = 10000000000000
+
+abbrev pub MAX_DELAY_DAYS_12 : ℕ
+MAX_DELAY_DAYS_12 = 3650
+
+abbrev pub POW2_12 : ℕ
+POW2_12 = 4096
+
+abbrev pub POW2_44 : ℕ
+POW2_44 = 17592186044416
+
+abbrev pub POW2_48 : ℕ
+POW2_48 = 281474976710656
+
+abbrev pub POW2_64 : ℕ
+POW2_64 = 18446744073709551616
+
+abbrev pub POW2_96 : ℕ
+POW2_96 = 79228162514264337593543950336
+
+abbrev pub POW2_128 : ℕ
+POW2_128 = 340282366920938463463374607431768211456
+
+-- Narrowing a guarded 64-bit amount (<= 10^13 < 2^44) to 44 bits is lossless
+pub narrow_amount_44_sound :
+  (x : ℕ) → x ≤ MAX_AMOUNT_CENTS_44 → x % POW2_44 ≡ x
+narrow_amount_44_sound x hx = grind
+
+-- Narrowing a guarded 64-bit delay (<= 3650 < 2^12) to 12 bits is lossless
+pub narrow_delay_12_sound :
+  (d : ℕ) → d ≤ MAX_DELAY_DAYS_12 → d % POW2_12 ≡ d
+narrow_delay_12_sound d hd = grind
+
+-- ============================================================================
+-- 3. [C1] Granlund-Montgomery Constant Division Certificates (matching cert.rs)
+-- ============================================================================
+
+-- 3a. /20 narrow 96-bit certificate for x < 2^44:
+--     preshift = 0, magic = 0x0CCC_CCCC_CCCD = 14073748835533, postshift = 48
+abbrev pub DIV20_MAGIC_48 : ℕ
+DIV20_MAGIC_48 = 14073748835533
+
+pub div20_magic_48_identity : 20 * DIV20_MAGIC_48 ≡ POW2_48 + 4
+div20_magic_48_identity = refl
+
+pub div20_narrow96_exact :
+  (x : ℕ) → x < POW2_44 → (x * DIV20_MAGIC_48) / POW2_48 ≡ x / 20
+div20_narrow96_exact x hx =
+  let k : ℕ = x / 20 in
+  let r : ℕ = x % 20 in
+  let xr : x ≡ 20 * k + r = grind in
+  let hr : r < 20 = grind in
+  let hk : k ≤ 879609302220 = omega in
+  let rem_bound : 4 * k + r * DIV20_MAGIC_48 < POW2_48 = omega in
+  let prod_eq : x * DIV20_MAGIC_48 ≡ k * POW2_48 + (4 * k + r * DIV20_MAGIC_48) = omega in
+  grind
+
+pub div20_narrow96_fits_96bit :
+  (x : ℕ) → x < POW2_44 → x * DIV20_MAGIC_48 < POW2_96
+div20_narrow96_fits_96bit x hx = omega
+
+-- 3b. /100 narrow 96-bit certificate for x < 2^44:
+--     preshift = 2 (/ 4), magic = 0x0A3D_70A3_D70B = 11258999068427, postshift = 48
+abbrev pub DIV100_MAGIC_48 : ℕ
+DIV100_MAGIC_48 = 11258999068427
+
+pub div100_magic_48_identity : 25 * DIV100_MAGIC_48 ≡ POW2_48 + 19
+div100_magic_48_identity = refl
+
+pub div4_div25_eq_div100 : (x : ℕ) → (x / 4) / 25 ≡ x / 100
+div4_div25_eq_div100 x =
+  let q : ℕ = x / 100 in
+  let r : ℕ = x % 100 in
+  let xr : x ≡ 100 * q + r = grind in
+  let hr : r < 100 = grind in
+  let r4 : r / 4 < 25 = omega in
+  let x4 : x / 4 ≡ 25 * q + r / 4 = grind in
+  grind
+
+pub hw_div25_narrow_exact :
+  (q : ℕ) → q < 4398046511104 → (q * DIV100_MAGIC_48) / POW2_48 ≡ q / 25
+hw_div25_narrow_exact q hq =
+  let k : ℕ = q / 25 in
+  let r : ℕ = q % 25 in
+  let qr : q ≡ 25 * k + r = grind in
+  let hr : r < 25 = grind in
+  let hk : k ≤ 175921860444 = omega in
+  let rem_bound : 19 * k + r * DIV100_MAGIC_48 < POW2_48 = omega in
+  let prod_eq : q * DIV100_MAGIC_48 ≡ k * POW2_48 + (19 * k + r * DIV100_MAGIC_48) = omega in
+  grind
+
+pub div100_narrow96_exact :
+  (x : ℕ) → x < POW2_44 → ((x / 4) * DIV100_MAGIC_48) / POW2_48 ≡ x / 100
+div100_narrow96_exact x hx =
+  let q : ℕ = x / 4 in
+  let hq : q < 4398046511104 = omega in
+  let step1 : (q * DIV100_MAGIC_48) / POW2_48 ≡ q / 25 = hw_div25_narrow_exact q hq in
+  let step2 : q / 25 ≡ x / 100 = div4_div25_eq_div100 x in
+  step1 ∙ step2
+
+pub div100_narrow96_fits_96bit :
+  (x : ℕ) → x < POW2_44 → (x / 4) * DIV100_MAGIC_48 < POW2_96
+div100_narrow96_fits_96bit x hx = omega
+
+-- 3c. /20 full u64 128-bit certificate for all x < 2^64:
+--     preshift = 2 (/ 4), magic = 0x3333_3333_3333_3334 = 3689348814741910324, postshift = 64
+abbrev pub DIV20_MAGIC_64 : ℕ
+DIV20_MAGIC_64 = 3689348814741910324
+
+pub div20_magic_64_identity : 5 * DIV20_MAGIC_64 ≡ POW2_64 + 4
+div20_magic_64_identity = refl
+
+pub hw_div5_u64_exact :
+  (q : ℕ) → q < 4611686018427387904 → (q * DIV20_MAGIC_64) / POW2_64 ≡ q / 5
+hw_div5_u64_exact q hq =
+  let k : ℕ = q / 5 in
+  let r : ℕ = q % 5 in
+  let qr : q ≡ 5 * k + r = grind in
+  let hr : r < 5 = grind in
+  let rem_bound : 4 * k + r * DIV20_MAGIC_64 < POW2_64 = omega in
+  let prod_eq : q * DIV20_MAGIC_64 ≡ k * POW2_64 + (4 * k + r * DIV20_MAGIC_64) = omega in
+  grind
+
+pub div20_full_u64_exact :
+  (x : ℕ) → x < POW2_64 → ((x / 4) * DIV20_MAGIC_64) / POW2_64 ≡ x / 20
+div20_full_u64_exact x hx =
+  let q : ℕ = x / 4 in
+  let hq : q < 4611686018427387904 = omega in
+  let step1 : (q * DIV20_MAGIC_64) / POW2_64 ≡ q / 5 = hw_div5_u64_exact q hq in
+  let step2 : q / 5 ≡ x / 20 = div4_div5_eq_div20 x in
+  step1 ∙ step2
+
+pub div20_full_u64_fits_128bit :
+  (x : ℕ) → x < POW2_64 → (x / 4) * DIV20_MAGIC_64 < POW2_128
+div20_full_u64_fits_128bit x hx = omega
+
+-- ============================================================================
+-- 4. [M3] Triple Modular Redundancy (TMR) Majority Voter SEU Immunity
+-- ============================================================================
+
+abbrev pub tmr_vote_bool : Bool → Bool → Bool → Bool
+tmr_vote_bool a b c = (a && b) || (b && c) || (a && c)
+
+pub tmr_bool_single_fault_masked :
+  (g err : Bool)
+  → (tmr_vote_bool (xor g err) g g ≡ g)
+  × (tmr_vote_bool g (xor g err) g ≡ g)
+  × (tmr_vote_bool g g (xor g err) ≡ g)
+unfolding xor
+tmr_bool_single_fault_masked true  true  = (refl, refl, refl)
+tmr_bool_single_fault_masked true  false = (refl, refl, refl)
+tmr_bool_single_fault_masked false true  = (refl, refl, refl)
+tmr_bool_single_fault_masked false false = (refl, refl, refl)
+
+-- Bitwise TMR majority voter over arbitrary-width natural numbers (covers 64-bit registers)
+abbrev pub tmr_vote_bits : ℕ → ℕ → ℕ → ℕ
+tmr_vote_bits a b c = bit_or (bit_or (bit_and a b) (bit_and b c)) (bit_and a c)
+
+tmr_vote_bits_test_bit :
+  (a b c i : ℕ)
+  → test_bit (tmr_vote_bits a b c) i ≡ tmr_vote_bool (test_bit a i) (test_bit b i) (test_bit c i)
+tmr_vote_bits_test_bit a b c i =
+  rw (test_bit-bit_or, test_bit-bit_or, test_bit-bit_and, test_bit-bit_and, test_bit-bit_and) refl
+
+pub tmr_bits_single_fault_masked :
+  (g seu_err : ℕ)
+  → (tmr_vote_bits (bit_xor g seu_err) g g ≡ g)
+  × (tmr_vote_bits g (bit_xor g seu_err) g ≡ g)
+  × (tmr_vote_bits g g (bit_xor g seu_err) ≡ g)
+unfolding xor
+tmr_bits_single_fault_masked g seu_err =
+  ( eq_of_test_bit-eq _ g (λ i.
+      tmr_vote_bits_test_bit (bit_xor g seu_err) g g i
+      ∙ rw (test_bit-bit_xor g seu_err i) (tmr_bool_single_fault_masked (test_bit g i) (test_bit seu_err i)).0)
+  , eq_of_test_bit-eq _ g (λ i.
+      tmr_vote_bits_test_bit g (bit_xor g seu_err) g i
+      ∙ rw (test_bit-bit_xor g seu_err i) (tmr_bool_single_fault_masked (test_bit g i) (test_bit seu_err i)).1)
+  , eq_of_test_bit-eq _ g (λ i.
+      tmr_vote_bits_test_bit g g (bit_xor g seu_err) i
+      ∙ rw (test_bit-bit_xor g seu_err i) (tmr_bool_single_fault_masked (test_bit g i) (test_bit seu_err i)).2)
+  )

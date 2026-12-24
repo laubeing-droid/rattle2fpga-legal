@@ -5,7 +5,7 @@
 //! 4. Bit-Packing Layout Pass (generates exact packed bit offsets for host/FPGA agreement)
 //! 5. Timing Estimator & Pipeline Planner
 
-use crate::ir::{
+use crate::ir::legacy::{
     MirBranchRule, MirExpr, MirModuleSpec, PackedFieldOffset, RegisterBitMap,
 };
 use std::collections::HashSet;

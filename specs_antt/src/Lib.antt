@@ -4,3 +4,4 @@
 pub mod LegalClauseModel
 pub mod MirLoweringLemmas
 pub mod HdlFsmSemantics
+pub mod FullStackProofs

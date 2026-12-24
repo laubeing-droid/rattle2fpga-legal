@@ -1,0 +1,431 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// sim/tb_fullstack_parity.sv — Cycle-Accurate Verilator Regression for ALL 7 P0-P4 RTL Cores:
+//   1. petition2_core              (P0 overflow-free bankruptcy fee check)
+//   2. dag_verdict_core            (P0/P1 InputGuard + narrowed 44b/12b + CSE + DAG + 96b /20 + YorumOzeti5)
+//   3. burden_bitemporal_core      (P2/P3 stage burden presumption + bitemporal Lex Mitior + monotonicity guard)
+//   4. pro_rata3_hamilton_core     (P2/P4 base dust/surplus conservation + Hamilton parallel rank network)
+//   5. ctd_slot_fsm                (P3 128-bit BRAM slot + RAW bypass + idempotence + capacity exhaustion guard)
+//   6. ownership_penetration4_core (P4 4x4 3-hop beneficial ownership penetration & cycle detection)
+//   7. rob_ab_tmr_top              (P4 fast/slow ROB in-order retirement + atomic A/B cutover + TMR SEU healing)
+
+`default_nettype none
+
+module tb_fullstack_parity;
+  import legal_pkg::*;
+
+  logic clk = 1'b0;
+  initial forever #2 clk = ~clk;
+  logic rst_n;
+
+  // -------------------------------------------------------------------------
+  // 1. P0 petition2_core
+  // -------------------------------------------------------------------------
+  logic        pet_sv, pet_sr, pet_mv, pet_must;
+  logic [63:0] pet_a, pet_f0, pet_f1, pet_rem;
+  petition2_core u_pet (
+    .clk             (clk),
+    .rst_n           (rst_n),
+    .s_valid         (pet_sv),
+    .s_ready         (pet_sr),
+    .s_assets        (pet_a),
+    .s_fee0          (pet_f0),
+    .s_fee1          (pet_f1),
+    .m_valid         (pet_mv),
+    .m_ready         (1'b1),
+    .m_must_petition (pet_must),
+    .m_rem_assets    (pet_rem)
+  );
+
+  // -------------------------------------------------------------------------
+  // 2. P0/P1 dag_verdict_core (InputGuard + Narrowing + CSE + DAG + /20 + YorumOzeti5)
+  // -------------------------------------------------------------------------
+  logic            dag_sv, dag_sr, dag_mv, dag_disc, dag_inj_cyc;
+  logic [1:0]      dag_ev_j, dag_ev_e;
+  logic [63:0]     dag_amt, dag_delay, dag_sur;
+  verdict_status_e dag_st;
+  modality_e       dag_mod;
+  logic [15:0]     dag_cid;
+  logic [4:0]      dag_act, dag_win, dag_sum;
+  dag_verdict_core u_dag (
+    .clk                   (clk),
+    .rst_n                 (rst_n),
+    .s_valid               (dag_sv),
+    .s_ready               (dag_sr),
+    .s_ev_jurisdiction     (dag_ev_j),
+    .s_ev_exemption        (dag_ev_e),
+    .s_has_discretion_flag (dag_disc),
+    .s_amount_cents        (dag_amt),
+    .s_delay_days          (dag_delay),
+    .s_inject_test_cycle   (dag_inj_cyc),
+    .m_valid               (dag_mv),
+    .m_ready               (1'b1),
+    .m_status              (dag_st),
+    .m_modality            (dag_mod),
+    .m_clause_id           (dag_cid),
+    .m_surcharge_cents     (dag_sur),
+    .m_active_mask         (dag_act),
+    .m_winner_mask         (dag_win),
+    .m_summary5            (dag_sum)
+  );
+
+  // -------------------------------------------------------------------------
+  // 3. P2/P3 burden_bitemporal_core
+  // -------------------------------------------------------------------------
+  logic           cfg_wr, cfg_fault, bb_sv, bb_sr, bb_mv, bb_mitigated, bb_rev;
+  logic [63:0]    cfg_t0, cfg_t1, bb_pen;
+  logic [1:0]     bb_ev;
+  logic [7:0]     bb_stage;
+  logic [31:0]    bb_ev_day, bb_eval_day;
+  issue_outcome_e bb_out;
+  logic [15:0]    bb_presump, bb_ver;
+  burden_bitemporal_core u_bb (
+    .clk                     (clk),
+    .rst_n                   (rst_n),
+    .cfg_wr_en               (cfg_wr),
+    .cfg_tier0_Floor         (cfg_t0),
+    .cfg_tier1_Floor         (cfg_t1),
+    .cfg_old_flat_penalty    (64'd500_000),
+    .cfg_new_flat_penalty    (64'd300_000),
+    .cfg_cutover_day         (32'd20_000),
+    .cfg_fault_non_monotonic (cfg_fault),
+    .s_valid                 (bb_sv),
+    .s_ready                 (bb_sr),
+    .s_evidence              (bb_ev),
+    .s_proc_stage            (bb_stage),
+    .s_event_day             (bb_ev_day),
+    .s_eval_day              (bb_eval_day),
+    .s_allow_lex_mitior      (1'b1),
+    .m_valid                 (bb_mv),
+    .m_ready                 (1'b1),
+    .m_issue_outcome         (bb_out),
+    .m_presumption_id        (bb_presump),
+    .m_applied_version       (bb_ver),
+    .m_final_penalty         (bb_pen),
+    .m_retro_mitigated       (bb_mitigated),
+    .m_bitemporal_review_req (bb_rev)
+  );
+
+  // -------------------------------------------------------------------------
+  // 4. P2/P4 pro_rata3_hamilton_core
+  // -------------------------------------------------------------------------
+  logic        pr_sv, pr_sr, pr_mv, pr_ham, pr_rej;
+  logic [63:0] pr_pool, pr_c0, pr_c1, pr_c2, pr_p0, pr_p1, pr_p2, pr_dust, pr_surp;
+  pro_rata3_hamilton_core u_pr (
+    .clk              (clk),
+    .rst_n            (rst_n),
+    .s_valid          (pr_sv),
+    .s_ready          (pr_sr),
+    .s_pool           (pr_pool),
+    .s_claim0         (pr_c0),
+    .s_claim1         (pr_c1),
+    .s_claim2         (pr_c2),
+    .s_hamilton_auth  (pr_ham),
+    .m_valid          (pr_mv),
+    .m_ready          (1'b1),
+    .m_input_rejected (pr_rej),
+    .m_payout0        (pr_p0),
+    .m_payout1        (pr_p1),
+    .m_payout2        (pr_p2),
+    .m_rounding_dust  (pr_dust),
+    .m_surplus        (pr_surp)
+  );
+
+  // -------------------------------------------------------------------------
+  // 5. P3 ctd_slot_fsm
+  // -------------------------------------------------------------------------
+  logic            ctd_sv, ctd_sr, ctd_mv, ctd_be, ctd_dup;
+  logic [1:0]      ctd_slot;
+  logic [31:0]     ctd_uid, ctd_day, ctd_seq;
+  logic [1:0]      ctd_kind;
+  verdict_status_e ctd_st;
+  ctd_phase_e      ctd_ph;
+  ctd_slot_fsm #(
+    .NUM_SLOTS              (4),
+    .ADDR_BITS              (2),
+    .MAX_ACTIVE_OBLIGATIONS (2)
+  ) u_ctd (
+    .clk                 (clk),
+    .rst_n               (rst_n),
+    .s_valid             (ctd_sv),
+    .s_ready             (ctd_sr),
+    .s_slot_id           (ctd_slot),
+    .s_obligation_uid    (ctd_uid),
+    .s_event_kind        (ctd_kind),
+    .s_event_day         (ctd_day),
+    .s_cure_window_days  (16'd5),
+    .s_event_seq         (ctd_seq),
+    .m_valid             (ctd_mv),
+    .m_ready             (1'b1),
+    .m_status            (ctd_st),
+    .m_phase             (ctd_ph),
+    .m_breached_ever     (ctd_be),
+    .m_duplicate_ignored (ctd_dup)
+  );
+
+  // -------------------------------------------------------------------------
+  // 6. P4 ownership_penetration4_core
+  // -------------------------------------------------------------------------
+  logic            own_sv, own_sr, own_mv, own_cyc;
+  logic [15:0]     own_adj, own_tot;
+  verdict_status_e own_st;
+  modality_e       own_mod;
+  logic [3:0]      own_mask;
+  ownership_penetration4_core u_own (
+    .clk              (clk),
+    .rst_n            (rst_n),
+    .s_valid          (own_sv),
+    .s_ready          (own_sr),
+    .s_ctrl_adj16     (own_adj),
+    .s_bps0           (16'd200),
+    .s_bps1           (16'd150),
+    .s_bps2           (16'd200),
+    .s_bps3           (16'd9000),
+    .s_root_entity    (2'd0),
+    .s_threshold_bps  (16'd500),
+    .m_valid          (own_mv),
+    .m_ready          (1'b1),
+    .m_status         (own_st),
+    .m_modality       (own_mod),
+    .m_aggregated_bps (own_tot),
+    .m_concerted_mask (own_mask),
+    .m_cycle_detected (own_cyc)
+  );
+
+  // -------------------------------------------------------------------------
+  // 7. P4 rob_ab_tmr_top
+  // -------------------------------------------------------------------------
+  logic            rob_sv, rob_sr, rob_mv, rob_complex, rob_seu_en, rob_healed;
+  logic [63:0]     rob_epoch, rob_amt;
+  verdict_status_e rob_st;
+  modality_e       rob_mod;
+  logic [15:0]     rob_slot_tag;
+  rob_ab_tmr_top u_rob (
+    .clk                   (clk),
+    .rst_n                 (rst_n),
+    .current_epoch_sec     (rob_epoch),
+    .cutover_epoch_sec     (64'd1_700_000_000),
+    .seu_inject_en         (rob_seu_en),
+    .seu_inject_mod_mask   (3'b111),
+    .s_valid               (rob_sv),
+    .s_ready               (rob_sr),
+    .s_is_complex_audit    (rob_complex),
+    .s_ev_jurisdiction     (EV_TRUE_ONLY),
+    .s_ev_exemption        (EV_FALSE_ONLY),
+    .s_amount_cents        (rob_amt),
+    .s_delay_days          (64'd10),
+    .m_valid               (rob_mv),
+    .m_ready               (1'b1),
+    .m_status              (rob_st),
+    .m_modality            (rob_mod),
+    .m_active_statute_slot (rob_slot_tag),
+    .m_tmr_seu_healed      (rob_healed)
+  );
+
+  initial begin
+    rst_n = 1'b0;
+    pet_sv = 1'b0; pet_a = 64'd0; pet_f0 = 64'd0; pet_f1 = 64'd0;
+    dag_sv = 1'b0; dag_ev_j = EV_NEITHER; dag_ev_e = EV_NEITHER;
+    dag_disc = 1'b0; dag_amt = 64'd0; dag_delay = 64'd0; dag_inj_cyc = 1'b0;
+    cfg_wr = 1'b0; cfg_t0 = 64'd0; cfg_t1 = 64'd0;
+    bb_sv = 1'b0; bb_ev = EV_NEITHER; bb_stage = 8'd0; bb_ev_day = 32'd0; bb_eval_day = 32'd0;
+    pr_sv = 1'b0; pr_pool = 64'd0; pr_c0 = 64'd0; pr_c1 = 64'd0; pr_c2 = 64'd0; pr_ham = 1'b0;
+    ctd_sv = 1'b0; ctd_slot = 2'd0; ctd_uid = 32'd0; ctd_kind = 2'd0; ctd_day = 32'd0; ctd_seq = 32'd0;
+    own_sv = 1'b0; own_adj = 16'd0;
+    rob_sv = 1'b0; rob_seu_en = 1'b0; rob_epoch = 64'd0; rob_complex = 1'b0; rob_amt = 64'd0;
+
+    repeat (3) @(posedge clk);
+    @(negedge clk);
+    rst_n = 1'b1;
+    @(posedge clk); #1;
+
+    if (!pet_sr || !dag_sr || !bb_sr || !pr_sr || !ctd_sr || !own_sr || !rob_sr)
+      $fatal(1, "One or more cores failed to assert s_ready after reset");
+
+    // -----------------------------------------------------------------------
+    // [1/7] P0 petition2_core: 2^64-1 wrap trap + exact remaining assets
+    // -----------------------------------------------------------------------
+    @(negedge clk);
+    pet_a  = 64'hFFFF_FFFF_FFFF_FFFF;
+    pet_f0 = 64'hFFFF_FFFF_FFFF_FFFF;
+    pet_f1 = 64'd1;
+    pet_sv = 1'b1;
+    @(posedge clk); #1;
+    if (!pet_mv || !pet_must || pet_rem !== 64'd0)
+      $fatal(1, "P0 petition2 wrap check failed");
+
+    @(negedge clk);
+    pet_a  = 64'd1000;
+    pet_f0 = 64'd400;
+    pet_f1 = 64'd350;
+    pet_sv = 1'b1;
+    @(posedge clk); #1;
+    if (!pet_mv || pet_must || pet_rem !== 64'd250)
+      $fatal(1, "P0 petition2 sufficient-assets check failed");
+    @(negedge clk);
+    pet_sv = 1'b0;
+
+    // -----------------------------------------------------------------------
+    // [2/7] P0/P1 dag_verdict_core: InputGuard, /20 surcharge, Exemption, Conflict
+    // -----------------------------------------------------------------------
+    // 2a. High-value obligated with exact /20 surcharge (25,000,000 / 20 = 1,250,000)
+    @(negedge clk);
+    dag_ev_j    = EV_TRUE_ONLY;
+    dag_ev_e    = EV_FALSE_ONLY;
+    dag_disc    = 1'b0;
+    dag_amt     = 64'd25_000_000;
+    dag_delay   = 64'd15;
+    dag_inj_cyc = 1'b0;
+    dag_sv      = 1'b1;
+    @(posedge clk); #1;
+    if (!dag_mv || dag_st !== STATUS_UNIQUE || dag_mod !== MOD_OBLIGATED ||
+        dag_cid !== 16'd204 || dag_sur !== 64'd1_250_000 ||
+        dag_act !== 5'b01000 || dag_win !== 5'b01000 ||
+        dag_sum !== (YORUM_SATISFIED | YORUM_VIOLATED))
+      $fatal(1, "P0/P1 dag_verdict_core obligated /20 surcharge check failed");
+
+    // 2b. InputGuard OOB rejection (> 10^13 cents)
+    @(negedge clk);
+    dag_amt = 64'd10_000_000_000_001;
+    dag_sv  = 1'b1;
+    @(posedge clk); #1;
+    if (!dag_mv || dag_st !== STATUS_INPUT_REJECTED || dag_mod !== MOD_NONE || dag_sum !== YORUM_CONFLICT)
+      $fatal(1, "P0/P1 dag_verdict_core InputGuard OOB check failed");
+
+    // 2c. Evidence clash -> STATUS_CONFLICT + MOD_NONE
+    @(negedge clk);
+    dag_amt  = 64'd100;
+    dag_ev_j = EV_BOTH;
+    dag_sv   = 1'b1;
+    @(posedge clk); #1;
+    if (!dag_mv || dag_st !== STATUS_CONFLICT || dag_mod !== MOD_NONE || dag_sum !== YORUM_CONFLICT)
+      $fatal(1, "P0/P1 dag_verdict_core evidence conflict check failed");
+    @(negedge clk);
+    dag_sv = 1'b0;
+
+    // -----------------------------------------------------------------------
+    // [3/7] P2/P3 burden_bitemporal_core: Monotonicity Guard + Inverted Burden + Lex Mitior
+    // -----------------------------------------------------------------------
+    @(negedge clk);
+    cfg_wr = 1'b1;
+    cfg_t0 = 64'd500;
+    cfg_t1 = 64'd100; // Illegal non-monotonic!
+    @(posedge clk); #1;
+    if (!cfg_fault)
+      $fatal(1, "C5 Monotonicity guard failed to flag tier1 < tier0");
+
+    @(negedge clk);
+    cfg_wr      = 1'b0;
+    bb_ev       = EV_NEITHER;
+    bb_stage    = 8'd2;
+    bb_ev_day   = 32'd19_990;
+    bb_eval_day = 32'd20_005;
+    bb_sv       = 1'b1;
+    @(posedge clk); #1;
+    if (!bb_mv || bb_out !== ISSUE_ESTABLISHED || bb_presump !== 16'hB202 ||
+        bb_ver !== 16'h0002 || !bb_mitigated || bb_pen !== 64'd300_000 || bb_rev)
+      $fatal(1, "P2/P3 Burden or Bitemporal Lex Mitior failed");
+    @(negedge clk);
+    bb_sv = 1'b0;
+
+    // -----------------------------------------------------------------------
+    // [4/7] P2/P4 pro_rata3_hamilton_core: Base Dust vs Authorized Hamilton Mode
+    // -----------------------------------------------------------------------
+    @(negedge clk);
+    pr_pool = 64'd100;
+    pr_c0   = 64'd100;
+    pr_c1   = 64'd100;
+    pr_c2   = 64'd100;
+    pr_ham  = 1'b0;
+    pr_sv   = 1'b1;
+    @(posedge clk); #1;
+    if (!pr_mv || pr_rej || pr_p0 !== 64'd33 || pr_p1 !== 64'd33 || pr_p2 !== 64'd33 ||
+        pr_dust !== 64'd1 || pr_surp !== 64'd0)
+      $fatal(1, "P2 Base pro-rata dust mismatch");
+
+    @(negedge clk);
+    pr_ham = 1'b1;
+    pr_sv  = 1'b1;
+    @(posedge clk); #1;
+    if (!pr_mv || pr_rej || pr_p0 !== 64'd34 || pr_p1 !== 64'd33 || pr_p2 !== 64'd33 ||
+        pr_dust !== 64'd0 || pr_surp !== 64'd0)
+      $fatal(1, "P4 Hamilton pro-rata remainder ranking mismatch");
+    @(negedge clk);
+    pr_sv = 1'b0;
+
+    // -----------------------------------------------------------------------
+    // [5/7] P3 ctd_slot_fsm: RAW Bypass + Cure Preservation + Idempotence + Capacity Guard
+    // -----------------------------------------------------------------------
+    // 5a. Slot 0 breach -> back-to-back cure (RAW forwarding!) -> duplicate seq ignored
+    @(negedge clk); ctd_slot = 2'd0; ctd_uid = 32'h101; ctd_kind = 2'd0; ctd_day = 32'd10; ctd_seq = 32'd1; ctd_sv = 1'b1;
+    @(posedge clk);
+    @(negedge clk); ctd_slot = 2'd0; ctd_uid = 32'h101; ctd_kind = 2'd1; ctd_day = 32'd12; ctd_seq = 32'd2; ctd_sv = 1'b1;
+    @(posedge clk);
+    @(negedge clk); ctd_slot = 2'd0; ctd_uid = 32'h101; ctd_kind = 2'd1; ctd_day = 32'd12; ctd_seq = 32'd2; ctd_sv = 1'b1;
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_UNIQUE || ctd_ph !== CTD_CURED || !ctd_be || !ctd_dup)
+      $fatal(1, "P3 CTD RAW cure/breached_ever/idempotence check failed");
+
+    // 5b. Fill slot 1 (cap=2 now reached), then slot 2 must fail with STATUS_CAPACITY_EXCEEDED
+    @(negedge clk); ctd_slot = 2'd1; ctd_uid = 32'h102; ctd_kind = 2'd0; ctd_day = 32'd10; ctd_seq = 32'd1; ctd_sv = 1'b1;
+    @(posedge clk);
+    @(negedge clk); ctd_slot = 2'd2; ctd_uid = 32'h103; ctd_kind = 2'd0; ctd_day = 32'd10; ctd_seq = 32'd1; ctd_sv = 1'b1;
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_CAPACITY_EXCEEDED)
+      $fatal(1, "P3 CTD failed to reject capacity overflow");
+    @(negedge clk);
+    ctd_sv = 1'b0;
+
+    // -----------------------------------------------------------------------
+    // [6/7] P4 ownership_penetration4_core: 0->1->2->0 cycle, 200+150+200 = 550 bps
+    // -----------------------------------------------------------------------
+    @(negedge clk);
+    own_adj = 16'b0000_0001_0100_0010;
+    own_sv  = 1'b1;
+    @(posedge clk); #1;
+    if (!own_mv || own_st !== STATUS_UNIQUE || own_mod !== MOD_OBLIGATED ||
+        own_tot !== 16'd550 || own_mask !== 4'b0111 || !own_cyc)
+      $fatal(1, "P4 Ownership penetration or cycle detection failed");
+    @(negedge clk);
+    own_sv = 1'b0;
+
+    // -----------------------------------------------------------------------
+    // [7/7] P4 rob_ab_tmr_top: Slow->Fast In-Order ROB + Atomic A/B Cutover + TMR SEU Healing
+    // -----------------------------------------------------------------------
+    // Tx1: Slow-Path, pre-cutover epoch -> Slot-A (threshold 10M -> 6M is MOD_PERMITTED)
+    @(negedge clk);
+    rob_seu_en  = 1'b1;
+    rob_epoch   = 64'd1_699_999_999;
+    rob_complex = 1'b1;
+    rob_amt     = 64'd6_000_000;
+    rob_sv      = 1'b1;
+    @(posedge clk);
+
+    // Tx2: Fast-Path, AT cutover epoch -> Slot-B (threshold 5M -> 6M is MOD_OBLIGATED)
+    @(negedge clk);
+    rob_epoch   = 64'd1_700_000_000;
+    rob_complex = 1'b0;
+    rob_amt     = 64'd6_000_000;
+    rob_sv      = 1'b1;
+    @(posedge clk);
+
+    @(negedge clk);
+    rob_sv      = 1'b0;
+
+    // Wait for Tx1 (Slow-Path) to retire FIRST despite Tx2 being Fast-Path, AND verify TMR healed 3-bit SEU flip!
+    wait (rob_mv == 1'b1);
+    #1;
+    if (rob_st !== STATUS_UNIQUE || rob_slot_tag !== 16'h000A || rob_mod !== MOD_PERMITTED || !rob_healed)
+      $fatal(1, "P4 ROB out-of-order hazard or TMR SEU healing failed on Tx1!");
+
+    @(posedge clk);
+    #1;
+    if (!rob_mv || rob_st !== STATUS_UNIQUE || rob_slot_tag !== 16'h000B || rob_mod !== MOD_OBLIGATED || !rob_healed)
+      $fatal(1, "P4 Atomic A/B cutover or ROB retirement failed on Tx2!");
+
+    $display("[PASS] FULL-STACK P0-P4 PARITY COMPLETE (7/7 cores: petition2, dag_verdict+/20, burden_bitemporal, pro_rata3_hamilton, ctd_slot_fsm, ownership_penetration4, rob_ab_tmr_top)!");
+    $finish;
+  end
+
+endmodule : tb_fullstack_parity
+
+`default_nettype wire

@@ -8,7 +8,7 @@ on:
 
 jobs:
   static-gates-and-rust:
-    name: Static Guardrails, Reference Kernel & mir2hdl
+    name: Static Guardrails, Reference Kernel, mir2hdl v0.4.0 & Fuzzer
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -22,41 +22,124 @@ jobs:
       - name: Test x86-64 Golden Reference & Host Requires-Guard
         run: cargo test --release --manifest-path crates/legal_ref_x86/Cargo.toml
 
-      - name: Test mir2hdl Multi-Pass Lowering Compiler (10 Negative Synthesizability Gates)
+      - name: Test mir2hdl v0.4.0 Compiler Backend (P0-P4 Passes & 10 Negative Synthesizability Gates)
+        env:
+          RUSTFLAGS: "-D warnings"
         run: cargo test --release --manifest-path mir2hdl/Cargo.toml
 
-  rtl-formal-and-parity:
-    name: Verilator Lint, Yosys LEC, Mutation Kill & Parallel Parity
+      - name: Smoke Test mir2hdl DAG + TMR Emission
+        run: cargo run --release --manifest-path mir2hdl/Cargo.toml -- --mode dag --tmr --out-dir rtl_out/dag_tmr
+
+      - name: Run P0-P4 Differential Rule Fuzzer (125,000 Frames)
+        run: python3 tools/differential_rule_fuzzer.py
+
+      - name: Verify VCD-to-Markdown Legal Conflict Case Lifter Self-Test
+        run: python3 tools/vcd_to_legal_case.py
+
+  antt-machine-checked-proofs:
+    name: Real AnTT Machine-Checked Proofs (--no-cache, 200/200)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Open-Source EDA Toolchain
+      - name: Install AnTT Rust Nightly Toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-08-15
+
+      - name: Cache Built AnTT Binary & Upstream Library
+        id: antt-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/antt
+            ~/vendor/rattle/antt/lib
+          key: antt-3237c1496bb7566637d2bacf51c67d8c984d4e56-ubuntu-24.04
+
+      - name: Build AnTT from Locked Upstream Snapshot (if cache miss)
+        if: steps.antt-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/vendor" "$HOME/.local/bin"
+          git clone https://github.com/anthropics/rattle.git "$HOME/vendor/rattle"
+          git -C "$HOME/vendor/rattle" checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          cargo build --release --manifest-path "$HOME/vendor/rattle/antt/Cargo.toml" -p antt
+          cp "$HOME/vendor/rattle/antt/target/release/antt" "$HOME/.local/bin/antt"
+
+      - name: Run AnTT Full Verification (--no-cache)
+        run: bash tools/check_antt.sh
+
+  rtl-formal-and-parity:
+    name: Pilot & P0-P4 RTL Lint, LEC, Mutation Kill, 7-Core Parity & 5-Task SBY
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Open-Source EDA Toolchain (Verilator, Yosys, Z3, ECP5)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends verilator yosys z3 nextpnr-ecp5 fpga-trellis
+          sudo apt-get install -y --no-install-recommends verilator yosys z3 nextpnr-ecp5 fpga-trellis python3-click
+
+      - name: Install SymbiYosys (sby yosys-0.33)
+        run: |
+          git clone --depth 1 --branch yosys-0.33 https://github.com/YosysHQ/sby.git /tmp/sby
+          make -C /tmp/sby PREFIX="$HOME/.local" install
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Emit RTL & Formal Certificates via mir2hdl (K=2)
-        run: cargo run --release --manifest-path mir2hdl/Cargo.toml -- --stages 2 --out-dir rtl_out
+      - name: Emit Pilot RTL (K=2) & P0-P4 DAG+TMR RTL via mir2hdl
+        run: |
+          cargo run --release --manifest-path mir2hdl/Cargo.toml -- --stages 2 --out-dir rtl_out
+          cargo run --release --manifest-path mir2hdl/Cargo.toml -- --mode dag --tmr --out-dir rtl_out/dag_tmr
 
-      - name: Verilator -Wall Zero-Warning Lint (Core, AXI, BIST, 4-Core Array)
+      - name: Verilator -Wall Zero-Warning Lint (Pilot + Generated DAG/TMR + All 9 P0-P4 RTL Cores)
         run: |
           verilator --lint-only -Wall rtl_out/pkg_legal_types.sv rtl_out/legal_engine_core_ref_comb.sv rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_axi_wrapper.sv --top-module legal_engine_core_axi_wrapper
           verilator --lint-only -Wall rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_bist_top.sv --top-module legal_engine_core_bist_top
           verilator --lint-only -Wall rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_array.sv --top-module legal_engine_core_rr_array
+          verilator --lint-only -Wall rtl_out/dag_tmr/legal_pkg.sv rtl_out/dag_tmr/dag_verdict_gen.sv --top-module dag_verdict_gen
+          verilator --lint-only -Wall rtl/legal_pkg.sv rtl/petition2_core.sv --top-module petition2_core
+          verilator --lint-only -Wall rtl/legal_pkg.sv rtl/dag_verdict_core.sv --top-module dag_verdict_core
+          verilator --lint-only -Wall rtl/legal_pkg.sv rtl/burden_bitemporal_core.sv --top-module burden_bitemporal_core
+          verilator --lint-only -Wall rtl/legal_pkg.sv rtl/pro_rata3_hamilton_core.sv --top-module pro_rata3_hamilton_core
+          verilator --lint-only -Wall rtl/legal_pkg.sv rtl/ctd_slot_fsm.sv --top-module ctd_slot_fsm
+          verilator --lint-only -Wall rtl/legal_pkg.sv rtl/ownership_penetration4_core.sv --top-module ownership_penetration4_core
+          verilator --lint-only -Wall rtl/legal_pkg.sv rtl/dag_verdict_core.sv rtl/rob_ab_tmr_top.sv --top-module rob_ab_tmr_top
+          verilator --lint-only -Wall rtl/legal_pkg.sv rtl/golden_miter_ref.sv --top-module golden_miter_ref
 
-      - name: Yosys Zero-Latch Check & Gate-Level LEC (Step 066)
+      - name: Yosys Zero-Latch Check & Pilot Gate-Level LEC (Step 066)
         run: |
           yosys -q -p "read_verilog -sv rtl_out/legal_engine_core.sv; prep -top legal_engine_core; check -assert"
+          yosys -q -p "read_verilog -sv rtl_out/dag_tmr/legal_pkg.sv rtl_out/dag_tmr/dag_verdict_gen.sv; prep -top dag_verdict_gen; check -assert"
+          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/petition2_core.sv; prep -top petition2_core; check -assert"
+          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/dag_verdict_core.sv; prep -top dag_verdict_core; check -assert"
+          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/burden_bitemporal_core.sv; prep -top burden_bitemporal_core; check -assert"
+          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/pro_rata3_hamilton_core.sv; prep -top pro_rata3_hamilton_core; check -assert"
+          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/ctd_slot_fsm.sv; prep -top ctd_slot_fsm; check -assert"
+          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/ownership_penetration4_core.sv; prep -top ownership_penetration4_core; check -assert"
+          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/dag_verdict_core.sv rtl/rob_ab_tmr_top.sv; prep -top rob_ab_tmr_top; check -assert"
           bash tools/run_gate_lec.sh
 
       - name: Formal RTL Mutation Testing (Step 068 — 20/20 Kill Gate)
         run: python3 tools/mutation_test.py
 
-      - name: Parallel Verilator Parity + Power-On BIST + Reproducible Build Check
+      - name: P0-P4 Full-Stack 7-Core Verilator Parity Testbench
+        run: |
+          verilator --binary -Wall --Mdir sim/obj_dir \
+            rtl/legal_pkg.sv rtl/petition2_core.sv rtl/dag_verdict_core.sv \
+            rtl/burden_bitemporal_core.sv rtl/pro_rata3_hamilton_core.sv \
+            rtl/ctd_slot_fsm.sv rtl/ownership_penetration4_core.sv \
+            rtl/rob_ab_tmr_top.sv sim/tb_fullstack_parity.sv \
+            --top-module tb_fullstack_parity
+          ./sim/obj_dir/Vtb_fullstack_parity
+
+      - name: SymbiYosys 5-Task P0-P4 Formal Verification (Miter, CT Non-Interference, TMR SEU, Cover)
+        run: |
+          (cd sim && sby -f equiv_check.sby)
+          python3 tools/vcd_to_legal_case.py sim/equiv_check_cover/engine_0/trace1.vcd
+
+      - name: Pilot Parallel Verilator Parity + Power-On BIST + Reproducible Build Check
         run: |
           bash sim/run_parallel_sim.sh 4 50000 2
           verilator --binary -Wall --Mdir sim/build/bist_dir rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_bist_top.sv sim/tb_bist_check.sv --top-module tb_bist_check

@@ -1,7 +1,18 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# mir2hdl/Cargo.toml
 [package]
 name = "mir2hdl"
-version = "0.1.0"
+version = "0.4.0"
 edition = "2021"
-description = "Verified-subset Rattle MIR to Synthesizable SystemVerilog Lowering Prototype"
+license = "LicenseRef-MITNC-1.1"
+description = "Full-stack P0-P4 Rattle-HW MIR to SystemVerilog compiler (InputGuard, DivCert, CSE, OneHot, TMR)"
+
+[lib]
+name = "mir2hdl"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mir2hdl"
+path = "src/main.rs"
 
 [dependencies]

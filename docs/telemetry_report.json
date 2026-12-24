@@ -1,21 +1,37 @@
 {
-  "schema": "rattle2fpga-telemetry-v1",
+  "schema": "rattle2fpga-telemetry-v2",
   "ci_static_gates": {
     "pass": true,
-    "elapsed_ms": 54.66
+    "elapsed_ms": 105.51
   },
   "antt_proof_check_nocache": {
     "pass": true,
-    "elapsed_ms": 1747.16,
-    "declarations_admitted": 67,
+    "elapsed_ms": 4002.61,
+    "modules_checked": 5,
+    "declarations_admitted": 200,
     "declarations_rejected": 0,
     "budget_alert_ms": 5000.0,
     "within_budget": true
   },
   "mir2hdl_lowering_k2": {
     "pass": true,
-    "elapsed_ms": 43.48,
+    "elapsed_ms": 81.51,
     "summary": "mir2hdl emitted 10 RTL/formal artifacts to rtl_out (PIPELINE_LATENCY=2, recommended_stages=3, in_bits=98, out_bits=88)"
+  },
+  "mir2hdl_dag_tmr": {
+    "pass": true,
+    "elapsed_ms": 55.69,
+    "summary": "mir2hdl [dag] emitted rtl_out/dag_tmr/legal_pkg.sv and rtl_out/dag_tmr/dag_verdict_gen.sv (rules=5, saved_bits=72, cse=true, tmr=true)"
+  },
+  "differential_rule_fuzzer": {
+    "pass": true,
+    "elapsed_ms": 1156.03,
+    "summary": "[PASS] 125,000 P0-P4 full-stack differential fuzzing checks passed (0 mismatches)!",
+    "matched_count": "125000"
+  },
+  "vcd_legal_case_lifter": {
+    "pass": true,
+    "elapsed_ms": 47.91
   },
   "fpga_ecp5_lfe5u_85k": {
     "single_core_k2": {
@@ -52,6 +68,31 @@
         "TRELLIS_FF": 704,
         "PFUMX": 2035,
         "L6MUX21": 1467
+      }
+    },
+    "p0_p4_dag_verdict_core": {
+      "present": true,
+      "fmax_mhz": 282.73,
+      "status": "PASS",
+      "cells": {
+        "LUT4": 354,
+        "CCU2C": 227,
+        "TRELLIS_FF": 65,
+        "MULT18X18D": 9,
+        "PFUMX": 42,
+        "L6MUX21": 21
+      }
+    },
+    "p0_p4_rob_ab_tmr_top": {
+      "present": true,
+      "fmax_mhz": 157.93,
+      "status": "PASS",
+      "cells": {
+        "LUT4": 330,
+        "CCU2C": 124,
+        "TRELLIS_FF": 60,
+        "PFUMX": 87,
+        "L6MUX21": 38
       }
     }
   }

@@ -11,7 +11,7 @@
 //! - `miter_equiv.sv` & `miter_equiv.sby`: SymbiYosys formal Miter equivalence proof certificate
 //! - `register_field_map.json` & `verified_legal_engine.mir.json`: machine-readable metadata snapshots
 
-use crate::ir::{MirExpr, MirModuleSpec, RegisterBitMap};
+use crate::ir::legacy::{MirExpr, MirModuleSpec, RegisterBitMap};
 use crate::passes::{
     compute_register_bit_map, strength_reduce_dividers, LoweringError, DIV20_MAGIC,
 };

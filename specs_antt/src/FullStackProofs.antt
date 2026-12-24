@@ -1,0 +1,894 @@
+-- specs_antt/src/FullStackProofs.antt
+-- Complete P0-P4 Machine-Checked Dependent-Type Proofs in Authentic AnTT:
+--   - P0-1: Overflow-free `petition2` subtraction bridge to unbounded `ℕ` (`petition2_nat`)
+--   - P0-2 / T2: Non-zero `ModalityNZ` (`ModNone=0`), explicit 6-state `VerdictStatus`,
+--                static priority DAG `active`/`dominates`/`winners` + reachable witnesses
+--   - P0-3 / T1: 2-bit evidence lattice merge + 5-bit `YorumSummary5` OR-monoid (`summary_concat`)
+--                + `hard_block_refinement`
+--   - T3: Overflow-free `round_half_even` (`r` vs `d - r`) + CTD `ctd_cure_preserves_inv`
+--   - T4: `allocate_base3` conservation (`p0 + p1 + p2 + dust + surplus ≡ pool`, `dust < 3`)
+--         + statutory Hamilton 3-party remainder rank allocator (`allocate_hamilton3_conserved`)
+--   - T5: Bitemporal `lex_mitior_never_increases_pre_cutover_penalty` + paradox review
+--   - T6: `hohfeld_involution`
+--   - T7: `resolve_burden` stage-indexed statutory presumption
+--   - T8: Bounded 4-node beneficial ownership penetration reachability
+
+from Prim.Native.Nat use bit_and, bit_or, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bits use
+    bit_and-bit_or_self, bit_or-lt-two-pow, bit_or-zero, bit_or_assoc, bit_or_comm, bit_or_self,
+    test_bit, test_bit-bit_or, zero-bit_or
+from native.Bool use eqb, leb, ltb
+from native.Nat use div-add-mod, le_of_mul-le-mul_right, mod-lt, mul-le-mul_right, mul_comm
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], foldl, foldl-append, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub U64_LIMIT : ℕ
+U64_LIMIT = 18446744073709551616
+
+-- ============================================================================
+-- P0-1: Overflow-Free `petition2` Subtraction Bridge to Unbounded `ℕ`
+-- ============================================================================
+
+abbrev pub petition2 : ℕ → ℕ → ℕ → Bool
+petition2 assets fee0 fee1 =
+  cond (ltb assets fee0) true (ltb (assets - fee0) fee1)
+
+-- Exact bridge to unbounded natural addition `assets < fee0 + fee1`
+pub petition2_nat :
+  (assets fee0 fee1 : ℕ) → petition2 assets fee0 fee1 ≡ ltb assets (fee0 + fee1)
+petition2_nat assets fee0 fee1 = grind
+
+-- Hardware safety: when the `else` branch runs, `fee0 <= assets` (no underflow) and result fits u64
+pub petition2_no_underflow :
+  (assets fee0 : ℕ)
+  → assets < U64_LIMIT
+  → ltb assets fee0 ≡ false
+  → (fee0 ≤ assets) × (assets - fee0 < U64_LIMIT)
+petition2_no_underflow assets fee0 ha hf = grind
+
+-- Concrete boundary witnesses including u64 wraparound trap (2^64 - 1 vs (2^64 - 1) + 1)
+pub petition2_exact_cover : petition2 100 60 40 ≡ false
+petition2_exact_cover = refl
+
+pub petition2_short_by_one : petition2 99 60 40 ≡ true
+petition2_short_by_one = refl
+
+pub petition2_u64_wraparound_safe :
+  petition2 18446744073709551615 18446744073709551615 1 ≡ true
+petition2_u64_wraparound_safe = refl
+
+-- ============================================================================
+-- P0-2 / T2: Non-Zero Modality, Explicit VerdictStatus, Static Priority DAG
+-- ============================================================================
+
+-- 1. Non-zero deontic modality: 0 is STRICTLY reserved for ModNone (never Permitted)
+pub data ModalityNZ : Type 0 where
+  ModNone       : ModalityNZ
+  ModPermitted  : ModalityNZ
+  ModObligated  : ModalityNZ
+  ModProhibited : ModalityNZ
+  ModExempt     : ModalityNZ
+  ModOutOfScope : ModalityNZ
+
+abbrev pub encode_modality_nz : ModalityNZ → ℕ
+encode_modality_nz ModNone       = 0
+encode_modality_nz ModPermitted  = 1
+encode_modality_nz ModObligated  = 2
+encode_modality_nz ModProhibited = 3
+encode_modality_nz ModExempt     = 4
+encode_modality_nz ModOutOfScope = 5
+
+pub encode_modality_nz_bounded : (m : ModalityNZ) → encode_modality_nz m ≤ 5
+encode_modality_nz_bounded ModNone       = omega
+encode_modality_nz_bounded ModPermitted  = omega
+encode_modality_nz_bounded ModObligated  = omega
+encode_modality_nz_bounded ModProhibited = omega
+encode_modality_nz_bounded ModExempt     = omega
+encode_modality_nz_bounded ModOutOfScope = omega
+
+pub encode_modality_nz_zero_is_none :
+  (m : ModalityNZ) → encode_modality_nz m ≡ 0 → m ≡ ModNone
+encode_modality_nz_zero_is_none ModNone       _ = refl
+encode_modality_nz_zero_is_none ModPermitted  h = absurd omega
+encode_modality_nz_zero_is_none ModObligated  h = absurd omega
+encode_modality_nz_zero_is_none ModProhibited h = absurd omega
+encode_modality_nz_zero_is_none ModExempt     h = absurd omega
+encode_modality_nz_zero_is_none ModOutOfScope h = absurd omega
+
+pub encode_modality_nz_permitted_nonzero : encode_modality_nz ModPermitted ≢ 0
+encode_modality_nz_permitted_nonzero h = absurd omega
+
+-- 2. Explicit 6-state VerdictStatus
+pub data VerdictStatus : Type 0 where
+  StatusNoApplicableRule : VerdictStatus
+  StatusUnique           : VerdictStatus
+  StatusConflict         : VerdictStatus
+  StatusPendingReview    : VerdictStatus
+  StatusInputRejected    : VerdictStatus
+  StatusCapacityExceeded : VerdictStatus
+
+abbrev pub encode_verdict_status : VerdictStatus → ℕ
+encode_verdict_status StatusNoApplicableRule = 0
+encode_verdict_status StatusUnique           = 1
+encode_verdict_status StatusConflict         = 2
+encode_verdict_status StatusPendingReview    = 3
+encode_verdict_status StatusInputRejected    = 4
+encode_verdict_status StatusCapacityExceeded = 5
+
+pub encode_verdict_status_bounded : (s : VerdictStatus) → encode_verdict_status s ≤ 5
+encode_verdict_status_bounded StatusNoApplicableRule = omega
+encode_verdict_status_bounded StatusUnique           = omega
+encode_verdict_status_bounded StatusConflict         = omega
+encode_verdict_status_bounded StatusPendingReview    = omega
+encode_verdict_status_bounded StatusInputRejected    = omega
+encode_verdict_status_bounded StatusCapacityExceeded = omega
+
+-- 3. Static Priority DAG (5-rule bitmask: bit 0..4)
+--    survives(active, dominates_j, j) := active[j] && ((active & dominates_j) == 0)
+abbrev pub survives_rule : ℕ → ℕ → ℕ → Bool
+survives_rule active dom_j j = test_bit active j && eqb (bit_and active dom_j) 0
+
+-- Compute 5-bit winners mask from active mask and per-rule dominance masks d0..d4
+abbrev pub dag_winners5 : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+dag_winners5 active d0 d1 d2 d3 d4 =
+  cond (survives_rule active d0 0) 1 0
+  + cond (survives_rule active d1 1) 2 0
+  + cond (survives_rule active d2 2) 4 0
+  + cond (survives_rule active d3 3) 8 0
+  + cond (survives_rule active d4 4) 16 0
+
+-- One-hot check on a nonzero bitmask: w > 0 && (w & (w - 1)) == 0
+abbrev pub is_onehot : ℕ → Bool
+is_onehot w = ltb 0 w && eqb (bit_and w (w - 1)) 0
+
+-- Classify DAG resolution into NoApplicableRule / Unique / Conflict (cycle or tie)
+abbrev pub classify_dag_status : ℕ → ℕ → VerdictStatus
+classify_dag_status active winners =
+  cond (eqb active 0)
+    StatusNoApplicableRule
+    (cond (is_onehot winners)
+      StatusUnique
+      StatusConflict)
+
+pub dag_no_applicable_when_empty :
+  (w : ℕ) → classify_dag_status 0 w ≡ StatusNoApplicableRule
+dag_no_applicable_when_empty w = refl
+
+pub dag_cycle_is_conflict :
+  (a : ℕ) → 0 < a → classify_dag_status a 0 ≡ StatusConflict
+dag_cycle_is_conflict a ha = grind
+
+-- Concrete statutory 5-rule DAG:
+--   bit 4 (16): OutOfScope  (!in_jurisdiction), dominates = 0
+--   bit 3 (8):  Exempt      (in_jurisdiction && has_exemption), dominates = 16
+--   bit 2 (4):  Prohibited  (in_jurisdiction && amount >= 10M && delay > 30), dominates = 24 (16|8)
+--   bit 1 (2):  Obligated   (in_jurisdiction && amount >= 10M), dominates = 28 (16|8|4)
+--   bit 0 (1):  Permitted   (in_jurisdiction), dominates = 30 (16|8|4|2)
+abbrev pub active_statutory5 : Bool → ℕ → ℕ → Bool → ℕ
+active_statutory5 in_j amt delay ex =
+  cond (not in_j) 16 0
+  + cond (in_j && ex) 8 0
+  + cond (in_j && leb 10000000 amt && ltb 30 delay) 4 0
+  + cond (in_j && leb 10000000 amt) 2 0
+  + cond in_j 1 0
+
+abbrev pub winners_statutory5 : Bool → ℕ → ℕ → Bool → ℕ
+winners_statutory5 in_j amt delay ex =
+  dag_winners5 (active_statutory5 in_j amt delay ex) 30 28 24 16 0
+
+abbrev pub decode_winner5_mod : ℕ → ModalityNZ
+decode_winner5_mod w =
+  cond (eqb w 16) ModOutOfScope
+    (cond (eqb w 8) ModExempt
+      (cond (eqb w 4) ModProhibited
+        (cond (eqb w 2) ModObligated
+          (cond (eqb w 1) ModPermitted ModNone))))
+
+abbrev pub reference_mod5 : Bool → ℕ → ℕ → Bool → ModalityNZ
+reference_mod5 in_j amt delay ex =
+  cond in_j
+    (cond ex
+      ModExempt
+      (cond (leb 10000000 amt && ltb 30 delay)
+        ModProhibited
+        (cond (leb 10000000 amt) ModObligated ModPermitted)))
+    ModOutOfScope
+
+-- Helper lemmas by Bool cases for total DAG refinement
+dag5_refines_cases :
+  (in_j ex hi ov : Bool)
+  → let a : ℕ =
+      cond (not in_j) 16 0
+      + cond (in_j && ex) 8 0
+      + cond (in_j && hi && ov) 4 0
+      + cond (in_j && hi) 2 0
+      + cond in_j 1 0 in
+    let w : ℕ = dag_winners5 a 30 28 24 16 0 in
+    let ref_m : ModalityNZ =
+      cond in_j (cond ex ModExempt (cond (hi && ov) ModProhibited (cond hi ModObligated ModPermitted))) ModOutOfScope in
+    (classify_dag_status a w ≡ StatusUnique) × (decode_winner5_mod w ≡ ref_m)
+unfolding test_bit
+dag5_refines_cases false false false false = (refl, refl)
+dag5_refines_cases false false false true  = (refl, refl)
+dag5_refines_cases false false true  false = (refl, refl)
+dag5_refines_cases false false true  true  = (refl, refl)
+dag5_refines_cases false true  false false = (refl, refl)
+dag5_refines_cases false true  false true  = (refl, refl)
+dag5_refines_cases false true  true  false = (refl, refl)
+dag5_refines_cases false true  true  true  = (refl, refl)
+dag5_refines_cases true  false false false = (refl, refl)
+dag5_refines_cases true  false false true  = (refl, refl)
+dag5_refines_cases true  false true  false = (refl, refl)
+dag5_refines_cases true  false true  true  = (refl, refl)
+dag5_refines_cases true  true  false false = (refl, refl)
+dag5_refines_cases true  true  false true  = (refl, refl)
+dag5_refines_cases true  true  true  false = (refl, refl)
+dag5_refines_cases true  true  true  true  = (refl, refl)
+
+-- T2 Main Refinement Theorem: statutory 5-rule DAG mask evaluation always yields Unique
+-- and matches the reference specification exactly on every input.
+pub dag5_resolver_refines :
+  (in_j : Bool) (amt delay : ℕ) (ex : Bool)
+  → (classify_dag_status (active_statutory5 in_j amt delay ex) (winners_statutory5 in_j amt delay ex) ≡ StatusUnique)
+  × (decode_winner5_mod (winners_statutory5 in_j amt delay ex) ≡ reference_mod5 in_j amt delay ex)
+dag5_resolver_refines in_j amt delay ex =
+  dag5_refines_cases in_j ex (leb 10000000 amt) (ltb 30 delay)
+
+-- Reachable witnesses for ALL 6 VerdictStatus outcomes (non-vacuity)
+abbrev pub eval_guarded_status : ℕ → ℕ → ℕ → Bool → ℕ → VerdictStatus
+eval_guarded_status amt active winners has_missing used_slots =
+  cond (ltb 10000000000000 amt)
+    StatusInputRejected
+    (cond (leb 1024 used_slots)
+      StatusCapacityExceeded
+      (cond has_missing
+        StatusPendingReview
+        (classify_dag_status active winners)))
+
+pub witness_status_no_applicable :
+  (a : ℕ) × (eval_guarded_status 100 a (dag_winners5 a 0 0 0 0 0) false 0 ≡ StatusNoApplicableRule)
+unfolding test_bit
+witness_status_no_applicable = (0, refl)
+
+pub witness_status_unique :
+  (w : ℕ) × (eval_guarded_status 10000000 (active_statutory5 true 10000000 31 false) w false 0 ≡ StatusUnique)
+unfolding test_bit
+witness_status_unique = (4, refl)
+
+-- Priority cycle witness: rule 0 dominates rule 1 AND rule 1 dominates rule 0 -> winners = 0 -> Conflict
+pub witness_status_conflict_cycle :
+  (a : ℕ) × (eval_guarded_status 100 a (dag_winners5 a 2 1 0 0 0) false 0 ≡ StatusConflict)
+unfolding test_bit
+witness_status_conflict_cycle = (3, refl)
+
+-- Unresolved tie witness: rule 0 and rule 1 both active with disjoint dominance -> winners = 3 -> Conflict
+pub witness_status_conflict_tie :
+  (a : ℕ) × (eval_guarded_status 100 a (dag_winners5 a 0 0 0 0 0) false 0 ≡ StatusConflict)
+unfolding test_bit
+witness_status_conflict_tie = (3, refl)
+
+pub witness_status_pending_review :
+  eval_guarded_status 100 1 1 true 0 ≡ StatusPendingReview
+witness_status_pending_review = refl
+
+pub witness_status_input_rejected :
+  eval_guarded_status 10000000000001 1 1 false 0 ≡ StatusInputRejected
+witness_status_input_rejected = refl
+
+pub witness_status_capacity_exceeded :
+  eval_guarded_status 100 1 1 false 1024 ≡ StatusCapacityExceeded
+witness_status_capacity_exceeded = refl
+
+-- ============================================================================
+-- P0-3 / T1: 2-Bit Evidence Lattice, 5-Bit YorumSummary5 OR-Monoid, Hard-Block
+-- ============================================================================
+
+abbrev pub EV_NEITHER    : ℕ
+EV_NEITHER = 0
+
+abbrev pub EV_TRUE_ONLY  : ℕ
+EV_TRUE_ONLY = 1
+
+abbrev pub EV_FALSE_ONLY : ℕ
+EV_FALSE_ONLY = 2
+
+abbrev pub EV_BOTH       : ℕ
+EV_BOTH = 3
+
+abbrev pub ev_merge : ℕ → ℕ → ℕ
+ev_merge x y = bit_or x y
+
+pub ev_merge_bounded : (x y : ℕ) → x < 4 → y < 4 → ev_merge x y < 4
+ev_merge_bounded x y hx hy = bit_or-lt-two-pow 2 x y hx hy
+
+pub ev_merge_inflationary : (x y : ℕ) → bit_and x (ev_merge x y) ≡ x
+ev_merge_inflationary x y = bit_and-bit_or_self x y
+
+pub ev_merge_comm : (x y : ℕ) → ev_merge x y ≡ ev_merge y x
+ev_merge_comm x y = bit_or_comm x y
+
+pub ev_merge_assoc : (x y z : ℕ) → ev_merge (ev_merge x y) z ≡ ev_merge x (ev_merge y z)
+ev_merge_assoc x y z = bit_or_assoc x y z
+
+pub ev_merge_idem : (x : ℕ) → ev_merge x x ≡ x
+ev_merge_idem x = bit_or_self x
+
+-- 5-bit YorumSummary5 OR-monoid
+abbrev pub merge_summary5 : ℕ → ℕ → ℕ
+merge_summary5 x y = bit_or x y
+
+abbrev pub encode_readings : List ℕ → ℕ
+encode_readings xs = foldl merge_summary5 0 xs
+
+pub summary5_closed : (x y : ℕ) → x < 32 → y < 32 → merge_summary5 x y < 32
+summary5_closed x y hx hy = bit_or-lt-two-pow 5 x y hx hy
+
+foldl_or_acc :
+  (xs : List ℕ) (acc : ℕ) → foldl merge_summary5 acc xs ≡ merge_summary5 acc (foldl merge_summary5 0 xs)
+foldl_or_acc [] acc = sym (bit_or-zero acc)
+foldl_or_acc (hd ∷ tl) acc =
+  foldl_or_acc tl (bit_or acc hd)
+  ∙ bit_or_assoc acc hd (foldl merge_summary5 0 tl)
+  ∙ ap (λ z. bit_or acc z) (sym (ap (λ u. bit_or u (foldl merge_summary5 0 tl)) (zero-bit_or hd)) ∙ sym (foldl_or_acc tl (bit_or 0 hd)))
+
+pub summary_concat :
+  (xs ys : List ℕ) → encode_readings (xs ++ ys) ≡ merge_summary5 (encode_readings xs) (encode_readings ys)
+summary_concat xs ys =
+  foldl-append merge_summary5 0 xs ys ∙ foldl_or_acc ys (foldl merge_summary5 0 xs)
+
+-- T1 Hard-block monotonicity under non-empty completion contraction
+pub hard_block_refinement :
+  {World : Type 0}
+  (CompletionOld CompletionNew HardBlock : World → Type 0)
+  → ((w : World) → CompletionNew w → CompletionOld w)
+  → ((w : World) × CompletionNew w)
+  → ((w : World) → CompletionOld w → HardBlock w)
+  → (w : World) → CompletionNew w → HardBlock w
+hard_block_refinement CompletionOld CompletionNew HardBlock hRefines _hNonempty hBlocked w hw =
+  hBlocked w (hRefines w hw)
+
+-- ============================================================================
+-- T3: Overflow-Free `round_half_even` & Stateful CTD `ctd_cure_preserves_inv`
+-- ============================================================================
+
+abbrev pub round_half_even : ℕ → ℕ → ℕ → ℕ
+round_half_even q r d =
+  cond (ltb (d - r) r || (eqb r (d - r) && eqb (q % 2) 1)) (q + 1) q
+
+-- Overflow-free comparison (`r > d - r` / `r == d - r`) equals mathematical `2*r > d` / `2*r == d`
+pub round_half_even_equiv_double :
+  (q r d : ℕ) → 0 < d → r < d
+  → round_half_even q r d ≡ cond (ltb d (2 * r) || (eqb (2 * r) d && eqb (q % 2) 1)) (q + 1) q
+round_half_even_equiv_double q r d hd hr = grind
+
+pub round_half_even_no_overflow :
+  (q r d : ℕ) → 0 < d → r < d → q + 1 < U64_LIMIT
+  → (d - r ≤ d) × (round_half_even q r d < U64_LIMIT)
+round_half_even_no_overflow q r d hd hr hq = grind
+
+pub round_half_even_tie_even_witness : round_half_even 2 5 10 ≡ 2
+round_half_even_tie_even_witness = refl
+
+pub round_half_even_tie_odd_witness : round_half_even 3 5 10 ≡ 4
+round_half_even_tie_odd_witness = refl
+
+-- Stateful CTD Obligation Slot
+pub data CtdPhase : Type 0 where
+  CtdPrimaryPending : CtdPhase
+  CtdCurePending    : CtdPhase
+  CtdCured          : CtdPhase
+  CtdEscalatable    : CtdPhase
+  CtdReview         : CtdPhase
+
+abbrev pub is_cure_pending : CtdPhase → Bool
+is_cure_pending CtdCurePending = true
+is_cure_pending CtdPrimaryPending = false
+is_cure_pending CtdCured = false
+is_cure_pending CtdEscalatable = false
+is_cure_pending CtdReview = false
+
+pub record CtdSlot : Type 0 where
+  pub phase        : CtdPhase
+  pub breached_ever : Bool
+  pub start_day    : ℕ
+  pub window_days  : ℕ
+
+abbrev pub ctd_breached_phase : CtdPhase → Type 0
+ctd_breached_phase p =
+  (p ≡ CtdCurePending) ⊎ ((p ≡ CtdCured) ⊎ (p ≡ CtdEscalatable))
+
+abbrev pub ctd_inv : CtdSlot → Type 0
+ctd_inv s = ctd_breached_phase s.phase → s.breached_ever ≡ true
+
+abbrev pub ctd_step_cure : CtdSlot → ℕ → CtdSlot
+ctd_step_cure s cure_day =
+  cond (ltb cure_day s.start_day)
+    (record s { phase = CtdReview })
+    (cond (is_cure_pending s.phase)
+      (cond (leb (cure_day - s.start_day) s.window_days)
+        (record s { phase = CtdCured; breached_ever = true })
+        (record s { phase = CtdEscalatable; breached_ever = true }))
+      s)
+
+ctd_step_cure_preserve_aux :
+  (p : CtdPhase) (b : Bool) (st wd cd : ℕ)
+  → (ctd_breached_phase p → b ≡ true)
+  → ctd_inv (ctd_step_cure (record { phase = p; breached_ever = b; start_day = st; window_days = wd }) cd)
+ctd_step_cure_preserve_aux p b st wd cd hInv =
+  elim (ltb cd st) as (λ c1.
+    ctd_inv (cond c1 (record { phase = CtdReview; breached_ever = b; start_day = st; window_days = wd })
+      (cond (is_cure_pending p)
+        (cond (leb (cd - st) wd)
+          (record { phase = CtdCured; breached_ever = true; start_day = st; window_days = wd })
+          (record { phase = CtdEscalatable; breached_ever = true; start_day = st; window_days = wd }))
+        (record { phase = p; breached_ever = b; start_day = st; window_days = wd }))))
+  [ true ↦ λ hp.
+      elim hp [ inl e ↦ absurd (cc e) | inr h2 ↦ elim h2 [ inl e ↦ absurd (cc e) | inr e ↦ absurd (cc e) ] ]
+  | false ↦
+      elim (is_cure_pending p) as (λ c2.
+        ctd_inv (cond c2
+          (cond (leb (cd - st) wd)
+            (record { phase = CtdCured; breached_ever = true; start_day = st; window_days = wd })
+            (record { phase = CtdEscalatable; breached_ever = true; start_day = st; window_days = wd }))
+          (record { phase = p; breached_ever = b; start_day = st; window_days = wd })))
+      [ true ↦
+          elim (leb (cd - st) wd) as (λ c3.
+            ctd_inv (cond c3
+              (record { phase = CtdCured; breached_ever = true; start_day = st; window_days = wd })
+              (record { phase = CtdEscalatable; breached_ever = true; start_day = st; window_days = wd })))
+          [ true ↦ λ _. refl | false ↦ λ _. refl ]
+      | false ↦ hInv
+      ]
+  ]
+
+pub ctd_cure_preserves_inv :
+  (s : CtdSlot) (cure_day : ℕ) → ctd_inv s → ctd_inv (ctd_step_cure s cure_day)
+ctd_cure_preserves_inv s cure_day hInv =
+  ctd_step_cure_preserve_aux s.phase s.breached_ever s.start_day s.window_days cure_day hInv
+
+-- ============================================================================
+-- T4: Pro-Rata Conservation (`allocate_base3` & Statutory `allocate_hamilton3`)
+-- ============================================================================
+
+pub record Allocation3 : Type 0 where
+  pub p0      : ℕ
+  pub p1      : ℕ
+  pub p2      : ℕ
+  pub dust    : ℕ
+  pub surplus : ℕ
+
+abbrev pub allocate_base3 : ℕ → ℕ → ℕ → ℕ → Allocation3
+allocate_base3 pool c0 c1 c2 =
+  let w : ℕ = c0 + c1 + c2 in
+  cond (eqb w 0)
+    (record { p0 = 0; p1 = 0; p2 = 0; dust = 0; surplus = pool })
+    (let paid : ℕ = min pool w in
+     let q0 : ℕ = (paid * c0) / w in
+     let q1 : ℕ = (paid * c1) / w in
+     let q2 : ℕ = (paid * c2) / w in
+     record { p0 = q0; p1 = q1; p2 = q2; dust = paid - (q0 + q1 + q2); surplus = pool - paid })
+
+-- Core division-remainder bound for 3-party pro-rata floors
+pub sum3_floor_exact_dust_bound :
+  (paid c0 c1 c2 : ℕ)
+  → 0 < c0 + c1 + c2
+  → paid ≤ c0 + c1 + c2
+  → let w : ℕ = c0 + c1 + c2 in
+    let q0 : ℕ = (paid * c0) / w in
+    let q1 : ℕ = (paid * c1) / w in
+    let q2 : ℕ = (paid * c2) / w in
+    (q0 + q1 + q2 ≤ paid) × (paid - (q0 + q1 + q2) < 3)
+sum3_floor_exact_dust_bound paid c0 c1 c2 hw hpaid =
+  let w : ℕ = c0 + c1 + c2 in
+  let q0 : ℕ = (paid * c0) / w in
+  let q1 : ℕ = (paid * c1) / w in
+  let q2 : ℕ = (paid * c2) / w in
+  let r0 : ℕ = (paid * c0) % w in
+  let r1 : ℕ = (paid * c1) % w in
+  let r2 : ℕ = (paid * c2) % w in
+  let hd0 : w * (paid * c0 / w) + paid * c0 % w ≡ paid * c0 = div-add-mod (paid * c0) w in
+  let hd1 : w * (paid * c1 / w) + paid * c1 % w ≡ paid * c1 = div-add-mod (paid * c1) w in
+  let hd2 : w * (paid * c2 / w) + paid * c2 % w ≡ paid * c2 = div-add-mod (paid * c2) w in
+  let hr0 : r0 < w = mod-lt (paid * c0) hw in
+  let hr1 : r1 < w = mod-lt (paid * c1) hw in
+  let hr2 : r2 < w = mod-lt (paid * c2) hw in
+  let hsum : w * (q0 + q1 + q2) + (r0 + r1 + r2) ≡ paid * w = omega (hd0, hd1, hd2) in
+  let hmul_le : (q0 + q1 + q2) * w ≤ paid * w = omega (hsum, mul_comm (q0 + q1 + q2) w) in
+  let hle : q0 + q1 + q2 ≤ paid = le_of_mul-le-mul_right hmul_le hw in
+  let hmul_lt : paid * w < (q0 + q1 + q2 + 3) * w = omega (hsum, hr0, hr1, hr2, mul_comm (q0 + q1 + q2 + 3) w) in
+  let hlt : paid < q0 + q1 + q2 + 3 =
+    elim (ltb paid (q0 + q1 + q2 + 3)) as (λ b. ltb paid (q0 + q1 + q2 + 3) ≡ b → paid < q0 + q1 + q2 + 3)
+    [ true ↦ λ e. grind
+    | false ↦ λ e.
+        let hge : q0 + q1 + q2 + 3 ≤ paid = grind in
+        let hmul_ge : (q0 + q1 + q2 + 3) * w ≤ paid * w = mul-le-mul_right w hge in
+        absurd (omega (hmul_lt, hmul_ge))
+    ] refl in
+  (hle, omega (hle, hlt))
+
+-- Helper: (paid * c) / w <= c when 0 < w and paid <= w
+floor_mul_le_claim : (paid c w : ℕ) → 0 < w → paid ≤ w → (paid * c) / w ≤ c
+floor_mul_le_claim paid c w hw hle =
+  let h1 : paid * c ≤ w * c = mul-le-mul_right c hle in
+  let hd : w * ((paid * c) / w) + (paid * c) % w ≡ paid * c = div-add-mod (paid * c) w in
+  let h2 : ((paid * c) / w) * w ≤ c * w = omega (h1, hd, mul_comm ((paid * c) / w) w, mul_comm c w) in
+  le_of_mul-le-mul_right h2 hw
+
+-- Main T4 Base Conservation Theorem: exact sum conservation, dust < 3, and per-creditor cap
+pub allocate_base3_conserved :
+  (pool c0 c1 c2 : ℕ)
+  → let a : Allocation3 = allocate_base3 pool c0 c1 c2 in
+    (a.p0 + a.p1 + a.p2 + a.dust + a.surplus ≡ pool)
+    × (a.dust < 3)
+    × (a.p0 ≤ c0)
+    × (a.p1 ≤ c1)
+    × (a.p2 ≤ c2)
+allocate_base3_conserved pool c0 c1 c2 =
+  let w : ℕ = c0 + c1 + c2 in
+  elim (eqb w 0) as (λ b. eqb w 0 ≡ b →
+    let a : Allocation3 =
+      cond b
+        (record { p0 = 0; p1 = 0; p2 = 0; dust = 0; surplus = pool })
+        (let paid : ℕ = min pool w in
+         let q0 : ℕ = (paid * c0) / w in
+         let q1 : ℕ = (paid * c1) / w in
+         let q2 : ℕ = (paid * c2) / w in
+         record { p0 = q0; p1 = q1; p2 = q2; dust = paid - (q0 + q1 + q2); surplus = pool - paid }) in
+    (a.p0 + a.p1 + a.p2 + a.dust + a.surplus ≡ pool)
+    × (a.dust < 3) × (a.p0 ≤ c0) × (a.p1 ≤ c1) × (a.p2 ≤ c2))
+  [ true ↦ λ _. (omega, omega, omega, omega, omega)
+  | false ↦ λ e.
+      let hw : 0 < w = grind in
+      let paid : ℕ = min pool w in
+      let hpaid_le_w : paid ≤ w = omega in
+      let hpaid_le_pool : paid ≤ pool = omega in
+      let hbound = sum3_floor_exact_dust_bound paid c0 c1 c2 hw hpaid_le_w in
+      ( omega (hbound.0, hpaid_le_pool)
+      , hbound.1
+      , floor_mul_le_claim paid c0 w hw hpaid_le_w
+      , floor_mul_le_claim paid c1 w hw hpaid_le_w
+      , floor_mul_le_claim paid c2 w hw hpaid_le_w
+      )
+  ] refl
+
+-- Statutory Hamilton 3-wire parallel remainder rank allocator (matches eval_pro_rata3)
+abbrev pub allocate_hamilton3 : ℕ → ℕ → ℕ → ℕ → Allocation3
+allocate_hamilton3 pool c0 c1 c2 =
+  let w : ℕ = c0 + c1 + c2 in
+  cond (eqb w 0)
+    (record { p0 = 0; p1 = 0; p2 = 0; dust = 0; surplus = pool })
+    (let paid : ℕ = min pool w in
+     let q0 : ℕ = (paid * c0) / w in
+     let q1 : ℕ = (paid * c1) / w in
+     let q2 : ℕ = (paid * c2) / w in
+     let r0 : ℕ = (paid * c0) % w in
+     let r1 : ℕ = (paid * c1) % w in
+     let r2 : ℕ = (paid * c2) % w in
+     let dust : ℕ = paid - (q0 + q1 + q2) in
+     let b01 : Bool = leb r1 r0 in
+     let b02 : Bool = leb r2 r0 in
+     let b12 : Bool = leb r2 r1 in
+     let rk0 : ℕ = cond (not b01) 1 0 + cond (not b02) 1 0 in
+     let rk1 : ℕ = cond b01 1 0 + cond (not b12) 1 0 in
+     let rk2 : ℕ = cond b02 1 0 + cond b12 1 0 in
+     let bon0 : ℕ = cond (ltb rk0 dust) 1 0 in
+     let bon1 : ℕ = cond (ltb rk1 dust) 1 0 in
+     let bon2 : ℕ = cond (ltb rk2 dust) 1 0 in
+     record { p0 = q0 + bon0; p1 = q1 + bon1; p2 = q2 + bon2; dust = 0; surplus = pool - paid })
+
+-- Prove the 3-wire rank bonus sum ALWAYS equals `dust` whenever `dust < 3`
+hamilton_rank_bonus_sum :
+  (r0 r1 r2 dust : ℕ) → dust < 3
+  → let b01 : Bool = leb r1 r0 in
+    let b02 : Bool = leb r2 r0 in
+    let b12 : Bool = leb r2 r1 in
+    let rk0 : ℕ = cond (not b01) 1 0 + cond (not b02) 1 0 in
+    let rk1 : ℕ = cond b01 1 0 + cond (not b12) 1 0 in
+    let rk2 : ℕ = cond b02 1 0 + cond b12 1 0 in
+    cond (ltb rk0 dust) 1 0 + cond (ltb rk1 dust) 1 0 + cond (ltb rk2 dust) 1 0 ≡ dust
+hamilton_rank_bonus_sum r0 r1 r2 dust hd = grind
+
+pub allocate_hamilton3_conserved :
+  (pool c0 c1 c2 : ℕ)
+  → let a : Allocation3 = allocate_hamilton3 pool c0 c1 c2 in
+    (a.p0 + a.p1 + a.p2 + a.surplus ≡ pool) × (a.dust ≡ 0)
+allocate_hamilton3_conserved pool c0 c1 c2 =
+  let w : ℕ = c0 + c1 + c2 in
+  elim (eqb w 0) as (λ b. eqb w 0 ≡ b →
+    let a : Allocation3 =
+      cond b
+        (record { p0 = 0; p1 = 0; p2 = 0; dust = 0; surplus = pool })
+        (let paid : ℕ = min pool w in
+         let q0 : ℕ = (paid * c0) / w in
+         let q1 : ℕ = (paid * c1) / w in
+         let q2 : ℕ = (paid * c2) / w in
+         let r0 : ℕ = (paid * c0) % w in
+         let r1 : ℕ = (paid * c1) % w in
+         let r2 : ℕ = (paid * c2) % w in
+         let dust : ℕ = paid - (q0 + q1 + q2) in
+         let b01 : Bool = leb r1 r0 in
+         let b02 : Bool = leb r2 r0 in
+         let b12 : Bool = leb r2 r1 in
+         let rk0 : ℕ = cond (not b01) 1 0 + cond (not b02) 1 0 in
+         let rk1 : ℕ = cond b01 1 0 + cond (not b12) 1 0 in
+         let rk2 : ℕ = cond b02 1 0 + cond b12 1 0 in
+         let bon0 : ℕ = cond (ltb rk0 dust) 1 0 in
+         let bon1 : ℕ = cond (ltb rk1 dust) 1 0 in
+         let bon2 : ℕ = cond (ltb rk2 dust) 1 0 in
+         record { p0 = q0 + bon0; p1 = q1 + bon1; p2 = q2 + bon2; dust = 0; surplus = pool - paid }) in
+    (a.p0 + a.p1 + a.p2 + a.surplus ≡ pool) × (a.dust ≡ 0))
+  [ true ↦ λ _. (omega, refl)
+  | false ↦ λ e.
+      let hw : 0 < w = grind in
+      let paid : ℕ = min pool w in
+      let hpaid_le_w : paid ≤ w = omega in
+      let hpaid_le_pool : paid ≤ pool = omega in
+      let hbound = sum3_floor_exact_dust_bound paid c0 c1 c2 hw hpaid_le_w in
+      let hbon = hamilton_rank_bonus_sum ((paid * c0) % w) ((paid * c1) % w) ((paid * c2) % w)
+                   (paid - ((paid * c0) / w + (paid * c1) / w + (paid * c2) / w)) hbound.1 in
+      (omega (hbound.0, hpaid_le_pool, hbon), refl)
+  ] refl
+
+-- ============================================================================
+-- T5: Bitemporal Law & Lex Mitior (Retroactive Lighter Penalty Selection)
+-- ============================================================================
+
+pub record BitemporalVerdict : Type 0 where
+  pub applied_version : ℕ
+  pub final_penalty   : ℕ
+  pub retro_mitigated : Bool
+  pub needs_review    : Bool
+
+abbrev pub eval_bitemporal_lex_mitior :
+  ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool → BitemporalVerdict
+eval_bitemporal_lex_mitior event_day eval_day cutover_day old_ver new_ver old_pen new_pen allow_mitior =
+  cond (ltb eval_day event_day)
+    (record { applied_version = 0; final_penalty = 0; retro_mitigated = false; needs_review = true })
+    (cond (leb cutover_day event_day)
+      (record { applied_version = new_ver; final_penalty = new_pen; retro_mitigated = false; needs_review = false })
+      (cond (leb cutover_day eval_day && allow_mitior && ltb new_pen old_pen)
+        (record { applied_version = new_ver; final_penalty = new_pen; retro_mitigated = true; needs_review = false })
+        (record { applied_version = old_ver; final_penalty = old_pen; retro_mitigated = false; needs_review = false })))
+
+abbrev pub lex_mitior_penalty : ℕ → ℕ → ℕ → ℕ → ℕ → Bool → ℕ
+lex_mitior_penalty event_day eval_day cutover_day old_pen new_pen allow_mitior =
+  cond (leb cutover_day event_day)
+    new_pen
+    (cond (leb cutover_day eval_day && allow_mitior && ltb new_pen old_pen)
+      new_pen
+      old_pen)
+
+pub lex_mitior_never_increases_pre_cutover_penalty :
+  (event_day eval_day cutover_day old_pen new_pen : ℕ) (allow_mitior : Bool)
+  → event_day < cutover_day
+  → lex_mitior_penalty event_day eval_day cutover_day old_pen new_pen allow_mitior ≤ old_pen
+lex_mitior_never_increases_pre_cutover_penalty event_day eval_day cutover_day old_pen new_pen allow_mitior hPre =
+  grind
+
+pub bitemporal_paradox_triggers_review :
+  (event_day eval_day cutover_day old_ver new_ver old_pen new_pen : ℕ) (allow_mitior : Bool)
+  → eval_day < event_day
+  → (eval_bitemporal_lex_mitior event_day eval_day cutover_day old_ver new_ver old_pen new_pen allow_mitior).needs_review ≡ true
+bitemporal_paradox_triggers_review event_day eval_day cutover_day old_ver new_ver old_pen new_pen allow_mitior hPar =
+  grind
+
+-- ============================================================================
+-- T6: Hohfeldian Correlative Duality Involution
+-- ============================================================================
+
+pub data HohfeldPos : Type 0 where
+  HClaim      : HohfeldPos
+  HDuty       : HohfeldPos
+  HPrivilege  : HohfeldPos
+  HNoRight    : HohfeldPos
+  HPower      : HohfeldPos
+  HLiability  : HohfeldPos
+  HImmunity   : HohfeldPos
+  HDisability : HohfeldPos
+
+abbrev pub hohfeld_correlative : HohfeldPos → HohfeldPos
+hohfeld_correlative HClaim      = HDuty
+hohfeld_correlative HDuty       = HClaim
+hohfeld_correlative HPrivilege  = HNoRight
+hohfeld_correlative HNoRight    = HPrivilege
+hohfeld_correlative HPower      = HLiability
+hohfeld_correlative HLiability  = HPower
+hohfeld_correlative HImmunity   = HDisability
+hohfeld_correlative HDisability = HImmunity
+
+pub hohfeld_involution : (p : HohfeldPos) → hohfeld_correlative (hohfeld_correlative p) ≡ p
+hohfeld_involution HClaim      = refl
+hohfeld_involution HDuty       = refl
+hohfeld_involution HPrivilege  = refl
+hohfeld_involution HNoRight    = refl
+hohfeld_involution HPower      = refl
+hohfeld_involution HLiability  = refl
+hohfeld_involution HImmunity   = refl
+hohfeld_involution HDisability = refl
+
+-- ============================================================================
+-- T7: Stage-Indexed Burden of Proof & Statutory Presumptions (`resolve_burden`)
+-- ============================================================================
+
+pub data IssueOutcome : Type 0 where
+  IssueEstablished : IssueOutcome
+  IssueRebutted    : IssueOutcome
+  IssuePending     : IssueOutcome
+  IssueConflict    : IssueOutcome
+
+pub record BurdenRule : Type 0 where
+  pub issue_id    : ℕ
+  pub stage_id    : ℕ
+  pub liable_side : ℕ
+  pub has_presump : Bool
+  pub presump_id  : ℕ
+
+abbrev pub resolve_burden : ℕ → BurdenRule → ℕ → IssueOutcome
+resolve_burden ev rule active_stage =
+  cond (eqb ev EV_TRUE_ONLY)
+    IssueEstablished
+    (cond (eqb ev EV_FALSE_ONLY)
+      IssueRebutted
+      (cond (eqb ev EV_BOTH)
+        IssueConflict
+        (cond (eqb rule.stage_id active_stage && rule.has_presump)
+          (cond (eqb rule.liable_side 2) IssueEstablished IssueRebutted)
+          IssuePending)))
+
+pub resolve_burden_true_established :
+  (rule : BurdenRule) (stage : ℕ) → resolve_burden EV_TRUE_ONLY rule stage ≡ IssueEstablished
+resolve_burden_true_established rule stage = refl
+
+pub resolve_burden_false_rebutted :
+  (rule : BurdenRule) (stage : ℕ) → resolve_burden EV_FALSE_ONLY rule stage ≡ IssueRebutted
+resolve_burden_false_rebutted rule stage = refl
+
+pub resolve_burden_both_conflict :
+  (rule : BurdenRule) (stage : ℕ) → resolve_burden EV_BOTH rule stage ≡ IssueConflict
+resolve_burden_both_conflict rule stage = refl
+
+pub resolve_burden_presumption_inverted :
+  (rule : BurdenRule) (stage : ℕ)
+  → rule.stage_id ≡ stage
+  → rule.has_presump ≡ true
+  → rule.liable_side ≡ 2
+  → resolve_burden EV_NEITHER rule stage ≡ IssueEstablished
+resolve_burden_presumption_inverted rule stage hs hp hl = grind
+
+pub resolve_burden_presumption_normal :
+  (rule : BurdenRule) (stage : ℕ)
+  → rule.stage_id ≡ stage
+  → rule.has_presump ≡ true
+  → rule.liable_side ≡ 1
+  → resolve_burden EV_NEITHER rule stage ≡ IssueRebutted
+resolve_burden_presumption_normal rule stage hs hp hl = grind
+
+pub resolve_burden_no_presump_pending :
+  (rule : BurdenRule) (stage : ℕ)
+  → rule.has_presump ≡ false
+  → resolve_burden EV_NEITHER rule stage ≡ IssuePending
+resolve_burden_no_presump_pending rule stage hp = grind
+
+pub resolve_burden_stage_mismatch_pending :
+  (rule : BurdenRule) (stage : ℕ)
+  → rule.stage_id ≢ stage
+  → resolve_burden EV_NEITHER rule stage ≡ IssuePending
+resolve_burden_stage_mismatch_pending rule stage hne = grind
+
+-- ============================================================================
+-- T8: Bounded 4-Node Beneficial Ownership Penetration Reachability
+-- ============================================================================
+
+abbrev pub adj_row : ℕ → ℕ → ℕ
+adj_row adj i =
+  cond (eqb i 0) (adj % 16)
+    (cond (eqb i 1) ((adj / 16) % 16)
+      (cond (eqb i 2) ((adj / 256) % 16)
+        ((adj / 4096) % 16)))
+
+abbrev pub reach_step4 : ℕ → ℕ → ℕ
+reach_step4 adj reach =
+  let r0 : ℕ = cond (test_bit reach 0) (adj_row adj 0) 0 in
+  let r1 : ℕ = cond (test_bit reach 1) (adj_row adj 1) 0 in
+  let r2 : ℕ = cond (test_bit reach 2) (adj_row adj 2) 0 in
+  let r3 : ℕ = cond (test_bit reach 3) (adj_row adj 3) 0 in
+  bit_or reach (bit_or (bit_or r0 r1) (bit_or r2 r3))
+
+abbrev pub root_bit4 : ℕ → ℕ
+root_bit4 idx =
+  cond (eqb idx 0) 1
+    (cond (eqb idx 1) 2
+      (cond (eqb idx 2) 4 8))
+
+-- Unrolled 3-hop BFS closure (I | A | A^2 | A^3) saturates all simple paths in a 4-node graph
+abbrev pub ownership_reach4 : ℕ → ℕ → ℕ
+ownership_reach4 adj root_idx =
+  let h0 : ℕ = root_bit4 root_idx in
+  let h1 : ℕ = reach_step4 adj h0 in
+  let h2 : ℕ = reach_step4 adj h1 in
+  reach_step4 adj h2
+
+abbrev pub ownership_total_bps4 : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+ownership_total_bps4 reach bps0 bps1 bps2 bps3 =
+  cond (test_bit reach 0) bps0 0
+  + cond (test_bit reach 1) bps1 0
+  + cond (test_bit reach 2) bps2 0
+  + cond (test_bit reach 3) bps3 0
+
+-- Every BFS step is monotonically inflationary (no previously reached node is ever lost)
+pub ownership_reach_step_monotone :
+  (adj reach : ℕ) → bit_and reach (reach_step4 adj reach) ≡ reach
+ownership_reach_step_monotone adj reach =
+  bit_and-bit_or_self reach _
+
+-- Every BFS step stays strictly within the 4-bit mask (< 16)
+pub reach_step4_bounded :
+  (adj reach : ℕ) → reach < 16 → reach_step4 adj reach < 16
+reach_step4_bounded adj reach hr =
+  let h0 : cond (test_bit reach 0) (adj_row adj 0) 0 < 16 = grind in
+  let h1 : cond (test_bit reach 1) (adj_row adj 1) 0 < 16 = grind in
+  let h2 : cond (test_bit reach 2) (adj_row adj 2) 0 < 16 = grind in
+  let h3 : cond (test_bit reach 3) (adj_row adj 3) 0 < 16 = grind in
+  let h01 : bit_or (cond (test_bit reach 0) (adj_row adj 0) 0) (cond (test_bit reach 1) (adj_row adj 1) 0) < 16 =
+    bit_or-lt-two-pow 4 _ _ h0 h1 in
+  let h23 : bit_or (cond (test_bit reach 2) (adj_row adj 2) 0) (cond (test_bit reach 3) (adj_row adj 3) 0) < 16 =
+    bit_or-lt-two-pow 4 _ _ h2 h3 in
+  bit_or-lt-two-pow 4 reach _ hr (bit_or-lt-two-pow 4 _ _ h01 h23)
+
+pub ownership_reach4_bounded :
+  (adj root_idx : ℕ) → ownership_reach4 adj root_idx < 16
+ownership_reach4_bounded adj root_idx =
+  let h0 : root_bit4 root_idx < 16 = grind in
+  let h1 : reach_step4 adj (root_bit4 root_idx) < 16 = reach_step4_bounded adj _ h0 in
+  let h2 : reach_step4 adj (reach_step4 adj (root_bit4 root_idx)) < 16 = reach_step4_bounded adj _ h1 in
+  reach_step4_bounded adj _ h2
+
+-- Reflexivity: the root entity is always included in its own 3-hop ownership closure
+test_bit_reach_step_preserves :
+  (adj reach i : ℕ) → test_bit reach i ≡ true → test_bit (reach_step4 adj reach) i ≡ true
+test_bit_reach_step_preserves adj reach i hi =
+  test_bit-bit_or reach _ i ∙ rw hi refl
+
+pub ownership_reach4_reflexive :
+  (adj root_idx : ℕ) → root_idx < 4 → test_bit (ownership_reach4 adj root_idx) root_idx ≡ true
+unfolding test_bit
+ownership_reach4_reflexive adj root_idx hlt =
+  let h0 : test_bit (root_bit4 root_idx) root_idx ≡ true =
+    elim (eqb root_idx 0) as (λ b0. eqb root_idx 0 ≡ b0 → test_bit (root_bit4 root_idx) root_idx ≡ true)
+    [ true ↦ λ e. grind
+    | false ↦ λ e0.
+        elim (eqb root_idx 1) as (λ b1. eqb root_idx 1 ≡ b1 → test_bit (root_bit4 root_idx) root_idx ≡ true)
+        [ true ↦ λ e1. grind
+        | false ↦ λ e1.
+            elim (eqb root_idx 2) as (λ b2. eqb root_idx 2 ≡ b2 → test_bit (root_bit4 root_idx) root_idx ≡ true)
+            [ true ↦ λ e2. grind
+            | false ↦ λ e2.
+                let h3 : root_idx ≡ 3 = grind in
+                rw h3 refl
+            ] refl
+        ] refl
+    ] refl in
+  let h1 = test_bit_reach_step_preserves adj (root_bit4 root_idx) root_idx h0 in
+  let h2 = test_bit_reach_step_preserves adj _ root_idx h1 in
+  test_bit_reach_step_preserves adj _ root_idx h2
+
+-- Concrete 3-hop chain witness (0 -> 1 -> 2 -> 3): reaches all 4 entities (0b1111 = 15)
+pub ownership_chain_3hop_witness :
+  ownership_reach4 (2 + 4 * 16 + 8 * 256) 0 ≡ 15
+unfolding test_bit
+ownership_chain_3hop_witness = refl
+
+-- Concrete hidden cycle witness (0 -> 1 -> 2 -> 0): terminates cleanly at {0, 1, 2} (0b0111 = 7)
+pub ownership_cycle_safe_witness :
+  ownership_reach4 (2 + 4 * 16 + 1 * 256) 0 ≡ 7
+unfolding test_bit
+ownership_cycle_safe_witness = refl
+
+-- Total aggregated basis points never overflow u16 (<= 40000 < 65536)
+pub ownership_total_bps_bounded :
+  (reach bps0 bps1 bps2 bps3 : ℕ)
+  → bps0 ≤ 10000 → bps1 ≤ 10000 → bps2 ≤ 10000 → bps3 ≤ 10000
+  → ownership_total_bps4 reach bps0 bps1 bps2 bps3 ≤ 40000
+ownership_total_bps_bounded reach bps0 bps1 bps2 bps3 h0 h1 h2 h3 = grind

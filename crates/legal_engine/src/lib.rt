@@ -1,19 +1,50 @@
 // crates/legal_engine/src/lib.rt
-// Authentic Rattle-HW synthesizable legal adjudication crate:
+// Authentic Rattle-HW synthesizable legal adjudication crate (Phase 0 - Phase 4):
 // - Zero heap allocation, zero extern FFI, zero runtime panic/overflow paths
 // - Explicitly targets x86_64-linux for Rattle proofs and lowers to FPGA RTL via mir2hdl
 #![targets("x86_64-linux")]
 #![total]
 
+// Legacy baseline modality encoding (kept aligned with crates/legal_engine/specs/Lib.antt)
 pub const MOD_PERMITTED: u8    = 0;
 pub const MOD_OBLIGATED: u8    = 1;
 pub const MOD_PROHIBITED: u8   = 2;
 pub const MOD_EXEMPT: u8       = 3;
 pub const MOD_OUT_OF_SCOPE: u8 = 4;
 
+// Phase 0-4 Non-Zero Deontic Modality Encodings (0 is strictly reserved for MOD_NZ_NONE)
+pub const MOD_NZ_NONE: u8         = 0;
+pub const MOD_NZ_PERMITTED: u8    = 1;
+pub const MOD_NZ_OBLIGATED: u8    = 2;
+pub const MOD_NZ_PROHIBITED: u8   = 3;
+pub const MOD_NZ_EXEMPT: u8       = 4;
+pub const MOD_NZ_OUT_OF_SCOPE: u8 = 5;
+
+// Phase 0-4 Explicit Verdict Status Encodings
+pub const STATUS_NO_APPLICABLE_RULE: u8 = 0;
+pub const STATUS_UNIQUE: u8             = 1;
+pub const STATUS_CONFLICT: u8           = 2;
+pub const STATUS_PENDING_REVIEW: u8     = 3;
+pub const STATUS_INPUT_REJECTED: u8     = 4;
+pub const STATUS_CAPACITY_EXCEEDED: u8  = 5;
+
+// 2-Bit Evidence Lattice & Issue Outcomes
+pub const EV_NEITHER: u8    = 0;
+pub const EV_TRUE_ONLY: u8  = 1;
+pub const EV_FALSE_ONLY: u8 = 2;
+pub const EV_BOTH: u8       = 3;
+
+pub const ISSUE_PENDING: u8     = 0;
+pub const ISSUE_ESTABLISHED: u8 = 1;
+pub const ISSUE_REBUTTED: u8    = 2;
+pub const ISSUE_CONFLICT: u8    = 3;
+
 pub const THRESHOLD_HIGH_AMOUNT: u64 = 10_000_000;
 pub const MAX_GRACE_DAYS: u32        = 30;
 pub const MAX_SAFE_AMOUNT: u64       = 1_000_000_000_000_000;
+pub const MAX_AMOUNT_CENTS: u64      = 10_000_000_000_000;
+pub const MAX_DELAY_DAYS: u64        = 3650;
+pub const MAX_CLAIM_CENTS: u64       = 1_000_000_000_000;
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -30,6 +61,44 @@ pub struct VerdictFrame {
     pub modality_code: u8,
     pub clause_id: u16,
     pub penalty_surcharge_cents: u64,
+}
+
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct ProRata3Out {
+    pub rejected: bool,
+    pub payout0: u64,
+    pub payout1: u64,
+    pub payout2: u64,
+    pub rounding_dust: u64,
+    pub surplus: u64,
+}
+
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct BurdenRule {
+    pub issue_id: u16,
+    pub stage_id: u8,
+    pub liable_side: u8,
+    pub has_presump: bool,
+    pub presump_id: u16,
+}
+
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct BitemporalVerdict {
+    pub applied_version: u16,
+    pub final_penalty: u64,
+    pub retro_mitigated: bool,
+    pub needs_review: bool,
+}
+
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Ownership4Out {
+    pub must_disclose: bool,
+    pub total_bps: u16,
+    pub reach_mask: u8,
 }
 
 #[total]
@@ -82,4 +151,219 @@ pub fn evaluate_legal_frame(f: &FactFrame) -> VerdictFrame
             penalty_surcharge_cents: 0,
         }
     }
+}
+
+// [P0-1] Overflow-free bankruptcy fee sufficiency check:
+// Equivalent to unbounded `assets < fee0 + fee1` without 64-bit addition wraparound.
+#[total]
+pub fn eval_petition2(assets: u64, fee0: u64, fee1: u64) -> bool {
+    if assets < fee0 {
+        true
+    } else {
+        (assets - fee0) < fee1
+    }
+}
+
+// [P0-3 / T1] 5-bit YorumOzeti5 bitwise-OR summary monoid
+#[total]
+pub fn summary5_merge(s1: u8, s2: u8) -> u8 {
+    (s1 | s2) & 0x1F
+}
+
+// [T7] Stage-indexed burden of proof & statutory presumption resolution
+#[total]
+pub fn resolve_burden(ev: u8, rule: &BurdenRule, active_stage: u8) -> u8 {
+    if ev == EV_TRUE_ONLY {
+        ISSUE_ESTABLISHED
+    } else if ev == EV_FALSE_ONLY {
+        ISSUE_REBUTTED
+    } else if ev == EV_BOTH {
+        ISSUE_CONFLICT
+    } else if rule.stage_id == active_stage && rule.has_presump {
+        if rule.liable_side == 2 {
+            ISSUE_ESTABLISHED
+        } else {
+            ISSUE_REBUTTED
+        }
+    } else {
+        ISSUE_PENDING
+    }
+}
+
+// [T5] Bitemporal Law & Lex Mitior (retroactive lighter penalty selection)
+#[total]
+pub fn eval_bitemporal_lex_mitior(
+    event_day: u32,
+    eval_day: u32,
+    cutover_day: u32,
+    old_ver: u16,
+    new_ver: u16,
+    old_penalty: u64,
+    new_penalty: u64,
+    allow_mitior: bool,
+) -> BitemporalVerdict {
+    if eval_day < event_day {
+        BitemporalVerdict {
+            applied_version: 0,
+            final_penalty: 0,
+            retro_mitigated: false,
+            needs_review: true,
+        }
+    } else if event_day >= cutover_day {
+        BitemporalVerdict {
+            applied_version: new_ver,
+            final_penalty: new_penalty,
+            retro_mitigated: false,
+            needs_review: false,
+        }
+    } else if eval_day >= cutover_day && allow_mitior && new_penalty < old_penalty {
+        BitemporalVerdict {
+            applied_version: new_ver,
+            final_penalty: new_penalty,
+            retro_mitigated: true,
+            needs_review: false,
+        }
+    } else {
+        BitemporalVerdict {
+            applied_version: old_ver,
+            final_penalty: old_penalty,
+            retro_mitigated: false,
+            needs_review: false,
+        }
+    }
+}
+
+// [T4] Dual-mode 3-party pro-rata allocator:
+// - Default (`hamilton_authorized == false`): outputs exact `(payouts, rounding_dust, surplus)`.
+// - Statutory authorization (`hamilton_authorized == true`): distributes `dust < 3` via parallel
+//   stable remainder rank network (tie-broken by creditor index 0 > 1 > 2).
+#[total]
+pub fn eval_pro_rata3(
+    pool: u64,
+    c0: u64,
+    c1: u64,
+    c2: u64,
+    hamilton_authorized: bool,
+) -> ProRata3Out {
+    if pool > MAX_CLAIM_CENTS || c0 > MAX_CLAIM_CENTS || c1 > MAX_CLAIM_CENTS || c2 > MAX_CLAIM_CENTS {
+        return ProRata3Out {
+            rejected: true,
+            payout0: 0,
+            payout1: 0,
+            payout2: 0,
+            rounding_dust: 0,
+            surplus: 0,
+        };
+    }
+    let w: u64 = c0 + c1 + c2;
+    if w == 0 {
+        return ProRata3Out {
+            rejected: false,
+            payout0: 0,
+            payout1: 0,
+            payout2: 0,
+            rounding_dust: 0,
+            surplus: pool,
+        };
+    }
+
+    let paid: u64 = if pool < w { pool } else { w };
+    let surplus: u64 = pool - paid;
+
+    let q0: u64 = ((paid as u128 * c0 as u128) / (w as u128)) as u64;
+    let q1: u64 = ((paid as u128 * c1 as u128) / (w as u128)) as u64;
+    let q2: u64 = ((paid as u128 * c2 as u128) / (w as u128)) as u64;
+
+    let r0: u64 = ((paid as u128 * c0 as u128) % (w as u128)) as u64;
+    let r1: u64 = ((paid as u128 * c1 as u128) % (w as u128)) as u64;
+    let r2: u64 = ((paid as u128 * c2 as u128) % (w as u128)) as u64;
+
+    let dust: u64 = paid - (q0 + q1 + q2);
+
+    if !hamilton_authorized || dust == 0 {
+        return ProRata3Out {
+            rejected: false,
+            payout0: q0,
+            payout1: q1,
+            payout2: q2,
+            rounding_dust: dust,
+            surplus: surplus,
+        };
+    }
+
+    let beat_0_1 = r0 >= r1;
+    let beat_0_2 = r0 >= r2;
+    let beat_1_2 = r1 >= r2;
+
+    let rank0: u64 = (if !beat_0_1 { 1 } else { 0 }) + (if !beat_0_2 { 1 } else { 0 });
+    let rank1: u64 = (if beat_0_1  { 1 } else { 0 }) + (if !beat_1_2 { 1 } else { 0 });
+    let rank2: u64 = (if beat_0_2  { 1 } else { 0 }) + (if beat_1_2  { 1 } else { 0 });
+
+    let b0: u64 = if rank0 < dust { 1 } else { 0 };
+    let b1: u64 = if rank1 < dust { 1 } else { 0 };
+    let b2: u64 = if rank2 < dust { 1 } else { 0 };
+
+    ProRata3Out {
+        rejected: false,
+        payout0: q0 + b0,
+        payout1: q1 + b1,
+        payout2: q2 + b2,
+        rounding_dust: 0,
+        surplus: surplus,
+    }
+}
+
+// [T8] Bounded 4-node beneficial ownership & concerted-actor penetration (3-hop closure)
+#[total]
+pub fn eval_beneficial_ownership4(
+    ctrl_adj16: u16,
+    bps0: u16,
+    bps1: u16,
+    bps2: u16,
+    bps3: u16,
+    root_idx: u8,
+    disclosure_threshold_bps: u16,
+) -> Ownership4Out {
+    let mut reach: u8 = 1u8 << (root_idx & 3);
+    let row0: u8 = (ctrl_adj16 & 0x000F) as u8;
+    let row1: u8 = ((ctrl_adj16 >> 4) & 0x000F) as u8;
+    let row2: u8 = ((ctrl_adj16 >> 8) & 0x000F) as u8;
+    let row3: u8 = ((ctrl_adj16 >> 12) & 0x000F) as u8;
+
+    let h1 = reach
+        | (if (reach & 0b0001) != 0 { row0 } else { 0 })
+        | (if (reach & 0b0010) != 0 { row1 } else { 0 })
+        | (if (reach & 0b0100) != 0 { row2 } else { 0 })
+        | (if (reach & 0b1000) != 0 { row3 } else { 0 });
+
+    let h2 = h1
+        | (if (h1 & 0b0001) != 0 { row0 } else { 0 })
+        | (if (h1 & 0b0010) != 0 { row1 } else { 0 })
+        | (if (h1 & 0b0100) != 0 { row2 } else { 0 })
+        | (if (h1 & 0b1000) != 0 { row3 } else { 0 });
+
+    reach = h2
+        | (if (h2 & 0b0001) != 0 { row0 } else { 0 })
+        | (if (h2 & 0b0010) != 0 { row1 } else { 0 })
+        | (if (h2 & 0b0100) != 0 { row2 } else { 0 })
+        | (if (h2 & 0b1000) != 0 { row3 } else { 0 });
+
+    let total_bps: u16 =
+        (if (reach & 0b0001) != 0 { bps0 } else { 0 }) +
+        (if (reach & 0b0010) != 0 { bps1 } else { 0 }) +
+        (if (reach & 0b0100) != 0 { bps2 } else { 0 }) +
+        (if (reach & 0b1000) != 0 { bps3 } else { 0 });
+
+    let must_disclose = total_bps >= disclosure_threshold_bps;
+    Ownership4Out {
+        must_disclose: must_disclose,
+        total_bps: total_bps,
+        reach_mask: reach,
+    }
+}
+
+// [M3] Triple Modular Redundancy (TMR) bitwise majority voter
+#[total]
+pub fn tmr_vote64(a: u64, b: u64, c: u64) -> u64 {
+    (a & b) | (b & c) | (a & c)
 }
