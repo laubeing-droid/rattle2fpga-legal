@@ -1,0 +1,58 @@
+{
+  "schema": "rattle2fpga-telemetry-v1",
+  "ci_static_gates": {
+    "pass": true,
+    "elapsed_ms": 54.66
+  },
+  "antt_proof_check_nocache": {
+    "pass": true,
+    "elapsed_ms": 1747.16,
+    "declarations_admitted": 67,
+    "declarations_rejected": 0,
+    "budget_alert_ms": 5000.0,
+    "within_budget": true
+  },
+  "mir2hdl_lowering_k2": {
+    "pass": true,
+    "elapsed_ms": 43.48,
+    "summary": "mir2hdl emitted 10 RTL/formal artifacts to rtl_out (PIPELINE_LATENCY=2, recommended_stages=3, in_bits=98, out_bits=88)"
+  },
+  "fpga_ecp5_lfe5u_85k": {
+    "single_core_k2": {
+      "present": true,
+      "fmax_mhz": 127.44,
+      "status": "PASS",
+      "cells": {
+        "LUT4": 326,
+        "CCU2C": 274,
+        "TRELLIS_FF": 175,
+        "PFUMX": 67,
+        "L6MUX21": 40
+      }
+    },
+    "single_core_k3": {
+      "present": true,
+      "fmax_mhz": 152.14,
+      "status": "PASS",
+      "cells": {
+        "LUT4": 339,
+        "CCU2C": 274,
+        "TRELLIS_FF": 356,
+        "PFUMX": 73,
+        "L6MUX21": 45
+      }
+    },
+    "quad_core_rr4_k2": {
+      "present": true,
+      "fmax_mhz": 125.28,
+      "status": "PASS",
+      "cells": {
+        "LUT4": 4369,
+        "CCU2C": 625,
+        "TRELLIS_FF": 704,
+        "PFUMX": 2035,
+        "L6MUX21": 1467
+      }
+    }
+  }
+}

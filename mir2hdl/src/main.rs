@@ -49,6 +49,7 @@ fn main() {
     fs::write(out_dir.join("legal_engine_core.sv"), &artifacts.core_sv).unwrap();
     fs::write(out_dir.join("legal_engine_core_axi_wrapper.sv"), &artifacts.axi_wrapper_sv).unwrap();
     fs::write(out_dir.join("legal_engine_core_bist_top.sv"), &artifacts.array_bist_sv).unwrap();
+    fs::write(out_dir.join("legal_engine_core_array.sv"), &artifacts.multi_core_array_sv).unwrap();
     fs::write(out_dir.join("miter_equiv.sv"), &artifacts.miter_equiv_sv).unwrap();
     fs::write(out_dir.join("miter_equiv.sby"), &artifacts.miter_equiv_sby).unwrap();
     fs::write(out_dir.join("register_field_map.json"), &artifacts.register_map_json).unwrap();
@@ -56,7 +57,7 @@ fn main() {
 
     println!(
         "mir2hdl emitted {} RTL/formal artifacts to {} (PIPELINE_LATENCY={}, recommended_stages={}, in_bits={}, out_bits={})",
-        9,
+        10,
         out_dir.display(),
         stages,
         rec,

@@ -11,16 +11,16 @@
 
 | 阶段 / 门禁 | 验证工具与方法 | 实测结果 | 证明范围与性质 |
 | :--- | :--- | :--- | :--- |
-| **静态代码红线（Steps 003/018/038）** | `tools/ci_gates.py` | **PASS（0 违规）** | 零 `extern` 核心污染、拦截 Parser P-01/P-02/P-03 陷阱、零堆类型、零 `admit`/`sorry`/`axiom`/`?hole` |
-| **法条黄金规约 & 硬件语义（Steps 021-030, 041-050, 065）** | `AnTT` 依赖类型检查器（`--no-cache` 独立复检） | **PASS（4 模块 / 55 / 55 声明通过，0 拒收、0 洞、0 警告，1.81s）** | 道义模态互斥完备、全局无矛盾性（`ruleset_consistent`）、编码单射与上界、管辖边界、但书优先级、阈值无差一错误、5 分支非空真可达性探针、`hw_div20` 6 级移位加法精确等价性（`≤ 10^15`）、同步 FSM 复位确定性 / 反压无丢包 / `K=2` 观测等价 / `II=1` 无干扰 / 故障 Fail-Safe |
-| **MIR -> RTL 多 Pass 降级（Steps 051-060）** | `mir2hdl` + `Verilator --lint-only -Wall` + `Yosys check -assert` | **PASS（0 警告 / 0 Latch / 0 除法器 / 0 乘法器）** | 10 项负向可综合准入门禁全部精准拒收；支持 `K=1/2/3` 级自动流水线与 AXI4-Stream/Lite + BIST 封装 |
+| **静态代码红线与 GitHub CI（Steps 003/018/038）** | `tools/ci_gates.py` + `.github/workflows/ci.yml` | **PASS（0 违规，64ms）** | 零 `extern` 核心污染、拦截 Parser P-01/P-02/P-03 陷阱、零堆类型、零 `admit`/`sorry`/`axiom`/`?hole` |
+| **法条黄金规约 & 硬件语义（Steps 021-030, 041-050, 065）** | `AnTT` 依赖类型检查器（`--no-cache` 独立复检） | **PASS（4 模块 / 67 / 67 声明通过，0 拒收、0 洞、0 警告，1.73s）** | 道义模态互斥完备、全局无矛盾性（`ruleset_consistent`）、编码单射与上界、管辖边界、但书优先级、阈值无差一错误、5 分支非空真可达性探针、`hw_div20` 6 级移位加法精确等价性（`≤ 10^15`）、同步 FSM 复位确定性 / 反压无丢包 / `K=2` 观测等价 / `II=1` 无干扰 / 0 周期 ROM & 1 周期 BRAM 延迟 / 故障 Fail-Safe |
+| **MIR -> RTL 多 Pass 降级（Steps 051-060）** | `mir2hdl` + `Verilator --lint-only -Wall` + `Yosys check -assert` | **PASS（0 警告 / 0 Latch / 0 除法器 / 0 乘法器，43ms）** | 10 项负向可综合准入门禁全部精准拒收；支持 `K=1/2/3` 级自动流水线、AXI4-Stream/Lite、BIST 与 4 核空间阵列 |
 | **MIR ≡ RTL 形式化 Miter 等价性（Steps 061-064）** | `SymbiYosys`（`yosys-0.33` + `abc bmc3`） | **DONE (PASS, rc=0)** | 证明 0 周期组合参考网表（延迟 `K=2` 拍）与流水线 RTL 在全部 `2^98` 输入空间、任意复位、任意奇偶/越界故障、任意 `out_ready` 反压下逐比特等价（UNSAT，0 反例） |
 | **综合门级等价性 LEC（Step 066）** | `Yosys equiv_make / equiv_induct` | **PASS（265 / 265 `$equiv` 证明通过）** | 证明 `legal_engine_core.sv` 行为级 RTL 与综合后的 4-LUT 门级网表 100% 逻辑等价 |
 | **RTL 形式化变异测试（Step 068）** | `tools/mutation_test.py`（20 处故障注入 + Yosys 形式化复核） | **PASS（20 / 20 = 100.0% 击杀率）** | 覆盖边界差一、但书失效、移位加法错位、奇偶校验常量篡改、反压失锁、Fail-Safe 失效与复位故障 |
-| **多核并行双栈对账与覆盖率（Steps 071-078）** | `sim/run_parallel_sim.sh`（4 分片 Verilator `-O3 --coverage` vs `legal_ref_x86`） | **PASS（1,000,352 帧，0 Mismatch）** | 覆盖全部 352 组结构化边界 + 100 万随机帧；历经 658,576 拍混沌反压；1,509 / 1,509 注入硬件故障 100% 触发 Fail-Safe；5 条法定裁决分支覆盖率 100% |
+| **多核并行双栈对账与 4 核保序（Steps 071-078, 084）** | `sim/run_parallel_sim.sh` + `sim/tb_array_inorder.sv` | **PASS（1,000,352 帧 0 Mismatch；4 核 1,000/1,000 FIFO 保序 + SIMD4 4 帧/拍）** | 覆盖全部 352 组结构化边界 + 100 万随机帧；历经 658,576 拍混沌反压；1,509 / 1,509 注入硬件故障 100% 触发 Fail-Safe；5 条法定裁决分支覆盖率 100% |
 | **上电内置自检 BIST（Step 089）** | `sim/tb_bist_check.sv`（Verilator `-Wall`） | **PASS** | 复位期锁死外部接口，黄金 ROM 自检通过后解锁并正确处理外部裁决帧 |
-| **开源 FPGA 物理综合、布局布线与 STA（Steps 081-083, 089）** | `Yosys + nextpnr-ecp5 + ecppack`（Lattice `LFE5U-85k`） | **K=2: 127.44 MHz / K=3: 152.14 MHz（PASS）** | K=2 占 326 LUT4 / 175 FF（BIT SHA256: `ae7b58d1...`）；K=3 占 339 LUT4 / 356 FF（BIT SHA256: `6d729a70...`，Fmax +19.4%）；0 DSP、0 BRAM；单核相对单线程 Xeon x86-64（41.20 Mfps）提速 **3.09×–3.69×** |
-| **确定性可复现构建 & 法规热更新（Steps 093/095）** | `tools/test_hot_update.sh` | **PASS** | 独立重复构建 RTL 与 MIR SHA256 逐字节一致；模拟阈值与宽限期修法自动重生成并通过静态检查 |
+| **开源 FPGA 物理综合、布局布线与 STA（Steps 081-084, 089）** | `Yosys + nextpnr-ecp5 + ecppack`（Lattice `LFE5U-85k`） | **单核 K=2: 127.44 MHz / K=3: 152.14 MHz / 4 核 RR4: 125.28 MHz（全 PASS）** | 单核 K=2（326 LUT4 / 175 FF，BIT `ae7b58d1...`）、单核 K=3（339 LUT4 / 356 FF，BIT `6d729a70...`，Fmax +19.4%）、4 核阵列（4,369 LUT4 / 704 FF，BIT `6836a019...`）；全线 0 DSP / 0 BRAM；相对单线程 Xeon x86-64（41.20 Mfps）单核提速 **3.09×–3.69×** |
+| **确定性可复现构建、热更新与遥测（Steps 019/093/095）** | `tools/test_hot_update.sh` + `tools/telemetry_report.py` | **PASS** | 独立重复构建 RTL 与 MIR SHA256 逐字节一致；模拟修法热更新通过；已输出 `docs/telemetry_report.{json,csv}` |
 
 ---
 

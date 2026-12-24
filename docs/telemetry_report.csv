@@ -1,0 +1,7 @@
+metric,status,value_ms_or_mhz,detail
+ci_static_gates,PASS,54.66,0 violations
+antt_proof_nocache,PASS,1747.16,67 admitted / 0 rejected
+mir2hdl_lowering_k2,PASS,43.48,10 artifacts
+ecp5_single_k2_fmax_mhz,PASS,127.44,"{'LUT4': 326, 'CCU2C': 274, 'TRELLIS_FF': 175, 'PFUMX': 67, 'L6MUX21': 40}"
+ecp5_single_k3_fmax_mhz,PASS,152.14,"{'LUT4': 339, 'CCU2C': 274, 'TRELLIS_FF': 356, 'PFUMX': 73, 'L6MUX21': 45}"
+ecp5_quad_rr4_k2_fmax_mhz,PASS,125.28,"{'LUT4': 4369, 'CCU2C': 625, 'TRELLIS_FF': 704, 'PFUMX': 2035, 'L6MUX21': 1467}"

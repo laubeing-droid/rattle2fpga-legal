@@ -2,6 +2,7 @@
 -- Phase 5 (Steps 041-050): Synchronous Clocked FSM Hardware Semantics (hdl-model) in AnTT
 -- Replaces x86-model for FPGA RTL refinement & observational equivalence proofs
 
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from legal_specs.LegalClauseModel use FactFrame, VerdictFrame, eval_verdict_frame
 from std.Bool use Bool, cond, false, true, not, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
@@ -136,3 +137,80 @@ pub failsafe_on_hw_fault :
     let out : StreamOut VerdictFrame = pipe2_output (run_cycles legal_pipe2_module pipe2_reset (b0 ∷ b1 ∷ [])) in
     (out.out_valid ≡ false) × (out.hw_fault_out ≡ true) × (out.payload ≡ empty_verdict)
 failsafe_on_hw_fault f idle_f = (refl, refl, refl)
+
+-- ============================================================================
+-- Step 045: Static On-Chip Memory Semantics (0-Cycle Distributed LUTRAM & 1-Cycle Sync BRAM)
+-- ============================================================================
+
+-- MIR constant array indexing semantics (total, default 0 outside depth)
+abbrev pub mir_lut_get : List ℕ → ℕ → ℕ
+mir_lut_get [] _ = 0
+mir_lut_get (x ∷ _) zero = x
+mir_lut_get (_ ∷ xs) (suc i) = mir_lut_get xs i
+
+-- Statutory surcharge rate LUT in basis points indexed by Modality code (0..4):
+-- Modality 2 (Prohibited) -> 500 bps (5%), all other modalities -> 0 bps
+abbrev pub CLAUSE_RATE_BPS_LUT : List ℕ
+CLAUSE_RATE_BPS_LUT = 0 ∷ 0 ∷ 500 ∷ 0 ∷ 0 ∷ []
+
+-- Primitive A: 0-cycle combinational distributed ROM / LUTRAM
+abbrev pub async_lutram_read : List ℕ → ℕ → ℕ
+async_lutram_read rom addr = mir_lut_get rom addr
+
+pub async_lutram_matches_mir :
+  (rom : List ℕ) (addr : ℕ) → async_lutram_read rom addr ≡ mir_lut_get rom addr
+async_lutram_matches_mir rom addr = refl
+
+-- Primitive B: 1-cycle synchronous registered BRAM ROM
+pub record BramIn : Type 0 where
+  pub rst  : Bool
+  pub en   : Bool
+  pub addr : ℕ
+
+pub record SyncBramState : Type 0 where
+  pub dout_valid : Bool
+  pub dout       : ℕ
+
+abbrev pub bram_reset : SyncBramState
+bram_reset = record { dout_valid = false; dout = 0 }
+
+abbrev pub bram_step : List ℕ → SyncBramState → BramIn → SyncBramState
+bram_step rom st inp =
+  cond inp.rst
+    bram_reset
+    (cond inp.en
+      (record { dout_valid = true; dout = mir_lut_get rom inp.addr })
+      st)
+
+abbrev pub sync_bram_module : List ℕ → SyncHdlModule SyncBramState BramIn SyncBramState
+sync_bram_module rom = record {
+  reset_state = bram_reset;
+  step_fn     = bram_step rom;
+  output_fn   = λ s. s;
+}
+
+-- Theorem: 1-cycle synchronous BRAM read delivers exact MIR LUT value on cycle 1
+pub sync_bram_1cycle_equiv :
+  (rom : List ℕ) (addr : ℕ)
+  → let req : BramIn = record { rst = false; en = true; addr = addr } in
+    let st1 : SyncBramState = run_cycles (sync_bram_module rom) bram_reset (req ∷ []) in
+    (st1.dout_valid ≡ true) × (st1.dout ≡ mir_lut_get rom addr)
+sync_bram_1cycle_equiv rom addr = (refl, refl)
+
+-- Theorem: Synchronous BRAM holds output register unchanged when clock-enable `en = false`
+pub sync_bram_hold_when_disabled :
+  (rom : List ℕ) (st : SyncBramState) (inp : BramIn)
+  → inp.rst ≡ false
+  → inp.en ≡ false
+  → bram_step rom st inp ≡ st
+sync_bram_hold_when_disabled rom st inp hr he = grind_qf
+
+-- Theorem: Statutory rate LUT bounds check — every valid modality index (< 5) yields <= 500 bps
+pub statutory_rate_lut_bounded :
+  (idx : ℕ) → idx < 5 → mir_lut_get CLAUSE_RATE_BPS_LUT idx < 501
+statutory_rate_lut_bounded zero _ = omega
+statutory_rate_lut_bounded (suc zero) _ = omega
+statutory_rate_lut_bounded (suc (suc zero)) _ = omega
+statutory_rate_lut_bounded (suc (suc (suc zero))) _ = omega
+statutory_rate_lut_bounded (suc (suc (suc (suc zero)))) _ = omega
+statutory_rate_lut_bounded (suc (suc (suc (suc (suc k))))) h = absurd omega

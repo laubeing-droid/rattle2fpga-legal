@@ -1,0 +1,64 @@
+name: Formal & Hardware Verification CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  static-gates-and-rust:
+    name: Static Guardrails, Reference Kernel & mir2hdl
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run CI Static Guardrails (Zero-extern, Parser P-01~P-03, No Escape Hatches)
+        run: python3 tools/ci_gates.py
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test x86-64 Golden Reference & Host Requires-Guard
+        run: cargo test --release --manifest-path crates/legal_ref_x86/Cargo.toml
+
+      - name: Test mir2hdl Multi-Pass Lowering Compiler (10 Negative Synthesizability Gates)
+        run: cargo test --release --manifest-path mir2hdl/Cargo.toml
+
+  rtl-formal-and-parity:
+    name: Verilator Lint, Yosys LEC, Mutation Kill & Parallel Parity
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Open-Source EDA Toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends verilator yosys z3 nextpnr-ecp5 fpga-trellis
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Emit RTL & Formal Certificates via mir2hdl (K=2)
+        run: cargo run --release --manifest-path mir2hdl/Cargo.toml -- --stages 2 --out-dir rtl_out
+
+      - name: Verilator -Wall Zero-Warning Lint (Core, AXI, BIST, 4-Core Array)
+        run: |
+          verilator --lint-only -Wall rtl_out/pkg_legal_types.sv rtl_out/legal_engine_core_ref_comb.sv rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_axi_wrapper.sv --top-module legal_engine_core_axi_wrapper
+          verilator --lint-only -Wall rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_bist_top.sv --top-module legal_engine_core_bist_top
+          verilator --lint-only -Wall rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_array.sv --top-module legal_engine_core_rr_array
+
+      - name: Yosys Zero-Latch Check & Gate-Level LEC (Step 066)
+        run: |
+          yosys -q -p "read_verilog -sv rtl_out/legal_engine_core.sv; prep -top legal_engine_core; check -assert"
+          bash tools/run_gate_lec.sh
+
+      - name: Formal RTL Mutation Testing (Step 068 — 20/20 Kill Gate)
+        run: python3 tools/mutation_test.py
+
+      - name: Parallel Verilator Parity + Power-On BIST + Reproducible Build Check
+        run: |
+          bash sim/run_parallel_sim.sh 4 50000 2
+          verilator --binary -Wall --Mdir sim/build/bist_dir rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_bist_top.sv sim/tb_bist_check.sv --top-module tb_bist_check
+          sim/build/bist_dir/Vtb_bist_check
+          bash tools/test_hot_update.sh
