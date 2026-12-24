@@ -12,16 +12,6 @@
 
 > **硅之运算，法之衡平。**
 
-当前进展一览（明细见 [《形式化证明证书与 TCB 透明度白皮书》](docs/TCB_Verification_Certificate_Whitepaper.md) 与 [实测遥测报告](docs/telemetry_report.json)）：
-
-| 核心维度 | 当前进度 | 实机验证指标与说明 |
-| :--- | :--- | :--- |
-| **AnTT 依赖类型黄金规约与硬件语义** | `██████████` **100%** | 4 个核心模块、**67 / 67 项声明与定理**通过上游编译版 `AnTT --no-cache` 全量校验（0 拒收、0 悬空洞、0 警告，耗时 **1.73s**），涵盖道义逻辑无矛盾性、5 分支非空真可达性、`hw_div20` 6 级移位加法精确等价、同步 FSM、ROM/BRAM 读写延迟与 Fail-Safe 定理 |
-| **MIR -> RTL 降级与形式化等价证明** | `██████████` **100%** | `mir2hdl` 多 Pass 编译器 10 项负向可综合门禁全拦截；输出 **0 除法器、0 乘法器、0 DSP、0 Latch**、Verilator `-Wall` 0 警告 RTL；`SymbiYosys (abc bmc3)` Miter 证明 **PASS**；`Yosys equiv_induct` 门级 LEC **265 / 265** 等价；**20 / 20（100%）** RTL 变异测试全部击杀 |
-| **多核双栈对账与硬件自检** | `██████████` **100%** | 4 分片并行 Verilator 完成 **1,000,352 帧**（含 658,576 拍混沌反压、1,509/1,509 注入硬件故障全拦截）对账 **0 Mismatch**；5 分支覆盖率 100%；Power-On BIST 上电自检通过；4 核轮询保序阵列 **1,000 / 1,000 帧**严格 FIFO 保序通过 |
-| **开源 FPGA 真实综合、STA 与比特流** | `██████████` **100%** | Lattice ECP5（`LFE5U-85k`）布线后实测：单核 `K=2` 达 **127.44 MHz**（326 LUT4 / 175 FF），自动流水线 `K=3` 达 **152.14 MHz**（1.52 亿次/秒，单线程 Xeon x86-64 的 **3.69×**，延迟 **19.7 ns**）；4 核阵列达 **125.28 MHz**（4,369 LUT4 / 704 FF）；已生成真实确定性比特流及 Xilinx UltraScale+ 250 MHz XDC 约束 |
-| **100 步全链路工程落地** | `████████░░` **80 / 100** | 80 步已实机全绿闭环、12 步采用双轨/待 32 GiB 节点或流程签署、8 步为物理 FPGA 板卡烤机/商业 Vivado/外部红队审计项（详见 [100 步执行手册](docs/Rattle_FPGA_100_Steps_Manual.md)） |
-
 ---
 
 ## 一、什么是法律规则的硬件级形式化验证？为什么这件事至关重要？
@@ -46,10 +36,10 @@
 
 在试点合规规则中，对满足管辖权、无豁免但书、金额 $\ge 10{,}000{,}000$ 分且逾期 $> 30$ 日的禁止类交易，需按法定比例计算 **5% 罚金**（即 `amount_cents / 20`）。如果在单周期组合逻辑中直接综合 64 位无符号除法器 `/ 20`，会导致 FPGA 关键路径崩塌且引发 SMT 求解器爆炸。
 
-项目在 [MirLoweringLemmas.antt](specs_antt/src/MirLoweringLemmas.antt) 中利用数论恒等式 $5 \times \text{0xCCCC\_CCCC\_CCCD} = 2^{50} + 1$，在 `AnTT` 中机器证明：对全部合法金额 $x \le 10^{15}$，
+项目在 [MirLoweringLemmas.antt](specs_antt/src/MirLoweringLemmas.antt) 中利用数论恒等式 $5 \times 225{,}179{,}981{,}368{,}525 = 2^{50} + 1$（十六进制常量 `0xCCCC_CCCC_CCCD`），在 `AnTT` 中机器证明：对全部合法金额 $x \le 10^{15}$，
 
 $$
-\left\lfloor \frac{x}{20} \right\rfloor = \left\lfloor \frac{\lfloor x / 4 \rfloor \times \text{0xCCCC\_CCCC\_CCCD}}{2^{50}} \right\rfloor
+\left\lfloor \frac{x}{20} \right\rfloor = \left\lfloor \frac{\lfloor x / 4 \rfloor \times 225{,}179{,}981{,}368{,}525}{2^{50}} \right\rfloor
 $$
 
 进一步将乘以 `0xCCCC_CCCC_CCCD` 展开为仅含 **6 次移位加法**的纯线性电路（**0 除法器、0 乘法器、0 DSP**），在 `AnTT` 中一并证明其逐比特等价与 96 位中间位宽永不溢出，并由 `mir2hdl` 自动切分为 `K=2 / K=3` 级流水线：
