@@ -2,30 +2,26 @@
 set -euo pipefail
 
 export PATH="$HOME/.local/bin:/opt/cargo/bin:$PATH"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 echo "=== Bootstrapping Rattle-Compatible AnTT + FPGA Formal Verification Workspace ==="
-if [[ "$(id -u)" -eq 0 ]]; then
-    SUDO=""
-else
-    SUDO="sudo"
+if [[ "$EUID" -eq 0 ]]; then
+    echo "Run this bootstrap as a regular user with sudo access for Ubuntu packages." >&2
+    exit 1
 fi
 
-$SUDO apt-get update
-$SUDO apt-get install -y --no-install-recommends \
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
     build-essential clang lld cmake git curl jq \
     verilator yosys z3 nextpnr-ecp5 fpga-trellis iverilog python3-pip
 
 # Install SymbiYosys (sby) if missing
 if ! command -v sby >/dev/null 2>&1; then
-    mkdir -p "$HOME/.local/bin" "$HOME/vendor"
-    if [ ! -d "$HOME/vendor/sby" ]; then
-        git clone --depth=1 https://github.com/YosysHQ/sby.git "$HOME/vendor/sby"
-    fi
-    make -C "$HOME/vendor/sby" PREFIX="$HOME/.local" install
+    bash "$ROOT/env/install_pinned_tool.sh" "$ROOT/VENDOR_SNAPSHOT.lock" sby "$HOME/.local"
 fi
 
 if ! command -v cargo >/dev/null 2>&1; then
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+    bash "$ROOT/env/install_pinned_tool.sh" "$ROOT/VENDOR_SNAPSHOT.lock" rustup
     source "$HOME/.cargo/env"
 fi
 

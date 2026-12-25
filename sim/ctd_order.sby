@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Two symbolic slots exercise collision, capacity, writeback, and RAW forwarding.
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc --unroll --nopresat z3
+
+[script]
+read -formal legal_pkg.sv ctd_slot_fsm.sv
+hierarchy -top ctd_slot_fsm -chparam NUM_SLOTS 2 -chparam ADDR_BITS 1 -chparam MAX_ACTIVE_OBLIGATIONS 1
+prep -top ctd_slot_fsm -flatten
+async2sync
+
+[files]
+../rtl/legal_pkg.sv
+../rtl/ctd_slot_fsm.sv

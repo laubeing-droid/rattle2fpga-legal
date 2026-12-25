@@ -375,6 +375,31 @@ pub round_half_even_tie_odd_witness : round_half_even 3 5 10 ≡ 4
 round_half_even_tie_odd_witness = refl
 
 -- Stateful CTD Obligation Slot
+pub data CtdEventKind : Type 0 where
+  CtdBreachEvent : CtdEventKind
+  CtdCureEvent   : CtdEventKind
+  CtdAuditEvent  : CtdEventKind
+  CtdCloseEvent  : CtdEventKind
+
+-- An inactive obligation may only be created by its initiating breach event.
+abbrev pub ctd_event_creates_inactive : CtdEventKind → Bool
+ctd_event_creates_inactive CtdBreachEvent = true
+ctd_event_creates_inactive CtdCureEvent   = false
+ctd_event_creates_inactive CtdAuditEvent  = false
+ctd_event_creates_inactive CtdCloseEvent  = false
+
+pub ctd_breach_creates_inactive : ctd_event_creates_inactive CtdBreachEvent ≡ true
+ctd_breach_creates_inactive = refl
+
+pub ctd_cure_does_not_create_inactive : ctd_event_creates_inactive CtdCureEvent ≡ false
+ctd_cure_does_not_create_inactive = refl
+
+pub ctd_audit_does_not_create_inactive : ctd_event_creates_inactive CtdAuditEvent ≡ false
+ctd_audit_does_not_create_inactive = refl
+
+pub ctd_close_does_not_create_inactive : ctd_event_creates_inactive CtdCloseEvent ≡ false
+ctd_close_does_not_create_inactive = refl
+
 pub data CtdPhase : Type 0 where
   CtdPrimaryPending : CtdPhase
   CtdCurePending    : CtdPhase
@@ -447,6 +472,31 @@ pub ctd_cure_preserves_inv :
   (s : CtdSlot) (cure_day : ℕ) → ctd_inv s → ctd_inv (ctd_step_cure s cure_day)
 ctd_cure_preserves_inv s cure_day hInv =
   ctd_step_cure_preserve_aux s.phase s.breached_ever s.start_day s.window_days cure_day hInv
+
+
+-- Existing history receives only strictly newer sequences with nondecreasing dates.
+abbrev pub ctd_event_in_order : (last_seq last_day seq day : ℕ) → Bool
+ctd_event_in_order last_seq last_day seq day = ltb last_seq seq && leb last_day day
+
+pub ctd_accepted_history_increases :
+  (last_seq last_day seq day : ℕ)
+  → ctd_event_in_order last_seq last_day seq day ≡ true
+  → (last_seq < seq) × (last_day ≤ day)
+ctd_accepted_history_increases last_seq last_day seq day accepted = grind
+
+pub ctd_duplicate_is_not_new :
+  (seq last_day day : ℕ) → ctd_event_in_order seq last_day seq day ≡ false
+ctd_duplicate_is_not_new seq last_day day = grind
+
+abbrev pub ctd_admit : Bool → CtdEventKind → Bool → Bool
+ctd_admit active kind ordered = (active || ctd_event_creates_inactive kind) && ordered
+
+pub ctd_inactive_requires_breach : (kind : CtdEventKind)
+  → ctd_admit false kind true ≡ ctd_event_creates_inactive kind
+ctd_inactive_requires_breach CtdBreachEvent = refl
+ctd_inactive_requires_breach CtdCureEvent = refl
+ctd_inactive_requires_breach CtdAuditEvent = refl
+ctd_inactive_requires_breach CtdCloseEvent = refl
 
 -- ============================================================================
 -- T4: Pro-Rata Conservation (`allocate_base3` & Statutory `allocate_hamilton3`)

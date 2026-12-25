@@ -8,7 +8,7 @@
 --          `div100_narrow96_exact` (x < 2^44)
 --   - [M3] TMR majority voter SEU single-fault masking (Bool and arbitrary-width bitwise Nat)
 
-from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from legal_specs.LegalClauseModel use MAX_SAFE_AMOUNT
 from native.Bits use
     eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-bit_xor
@@ -140,6 +140,33 @@ narrow_amount_44_sound x hx = grind
 pub narrow_delay_12_sound :
   (d : ℕ) → d ≤ MAX_DELAY_DAYS_12 → d % POW2_12 ≡ d
 narrow_delay_12_sound d hd = grind
+
+-- Generic facts consumed by recursive MIR interval analysis. A lowering may use a
+-- narrower unsigned wire only after proving the expression maximum is below its modulus.
+pub proved_unsigned_width_preserves :
+  (x max pow2 : ℕ) → x ≤ max → max < pow2 → x % pow2 ≡ x
+proved_unsigned_width_preserves x max pow2 hx hmax = grind
+
+-- Addition bounds include the carry in the proved maximum; the backend rejects the
+-- expression when this sum is outside the representable u64 MIR domain.
+pub add_interval_upper :
+  (a b a_max b_max : ℕ) → a ≤ a_max → b ≤ b_max → a + b ≤ a_max + b_max
+add_interval_upper a b a_max b_max ha hb = omega
+
+-- Unsigned subtraction is lowered only when the interval proof establishes no borrow.
+pub sub_interval_no_borrow :
+  (a b a_max b_min : ℕ)
+  → b ≤ a
+  → a ≤ a_max
+  → b_min ≤ b
+  → a - b ≤ a_max - b_min
+sub_interval_no_borrow a b a_max b_min hba ha hb = omega
+
+-- A constant-division certificate selected for a proved expression maximum covers every
+-- connected dividend value, independently of caller-supplied certificate metadata.
+pub div_interval_upper :
+  (x x_max d : ℕ) → x ≤ x_max → 0 < d → x / d ≤ x_max / d
+div_interval_upper x x_max d hx hd = grind
 
 -- ============================================================================
 -- 3. [C1] Granlund-Montgomery Constant Division Certificates (matching cert.rs)

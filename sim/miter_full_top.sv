@@ -298,7 +298,7 @@ module miter_full_top (
 
       // Non-vacuity cover witnesses for Miter & Legal Case VCD Lifter
       cover (pet_m_valid && pet_must);
-      cover (dag_m_valid_a && (dag_st_a == legal_pkg::STATUS_UNIQUE) && (dag_mod_a == legal_pkg::MOD_OBLIGATED) && (dag_sur_a > 64'd0));
+      cover (dag_m_valid_a && (dag_st_a == legal_pkg::STATUS_UNIQUE) && (dag_mod_a == legal_pkg::MOD_PROHIBITED) && (dag_sur_a > 64'd0));
       cover (dag_m_valid_a && (dag_st_a == legal_pkg::STATUS_CONFLICT));
       cover (dag_m_valid_a && (dag_st_a == legal_pkg::STATUS_INPUT_REJECTED));
 `endif
