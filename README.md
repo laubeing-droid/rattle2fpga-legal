@@ -91,7 +91,7 @@
   - **P0 最小闭环基线**：破产费用无溢出减法判定（`petition2_core`，彻底消除 `u64` 加法回卷陷阱）、静态优先 DAG 掩码裁决与 `/20` 96 位乘移位强度削弱（`dag_verdict_core`）、2-bit 证据格与 5-bit `YorumOzeti5` 按位 OR 解释摘要同态通道。
   - **P1 验证型编译器后端（`mir2hdl` v0.4.0）**：`InputGuard` 物理边界拒收 + 内部位宽窄化、Granlund-Montgomery 常数除法证书白名单（`/20` 44b/u64、`/100` 44b）、跨法条 CSE 比较器去重、静态优先环检测与并行 `$onehot0` 多路器、`--fault-tolerant=tmr` 自动三模冗余插桩。
   - **P2 开放结构、举证责任与分摊守恒**：阶段化举证责任推定表 `BurdenRule`（`resolve_burden`）、无溢出银行家舍入（`r` vs `d - r`）、三方比例分摊守恒核（`pro_rata3_hamilton_core`）及 SMT `.vcd` 波形自动反译《法学冲突案例审查报告》（`tools/vcd_to_legal_case.py`）。
-  - **P3 双时间轴与有状态违约救济**：双时间轴“从旧兼从轻”（*Lex Mitior*）与单调性守卫参数表（`burden_bitemporal_core`）、保留 `breachedEver` 违约历史不变量的 150 位状态槽状态机（`ctd_slot_fsm`），仅违约创建实例。同一实例按序号和事件日接收更新，关闭后仍能识别重传。
+  - **P3 双时间轴与有状态违约救济**：双时间轴“从旧兼从轻”（*Lex Mitior*）与单调性守卫参数表（`burden_bitemporal_core`）、保留 `breachedEver` 违约历史不变量的 150 位状态槽状态机（`ctd_slot_fsm`），仅违约创建实例。同一实例按序号和事件日接收更新，最大序号保留给关闭，关闭后仍能识别重传。
   - **P4 复杂金融清算与高可靠微架构**：法定授权并行最大余数网络、霍菲尔德对偶静态对合校验、零堆分配 4×4 有界 3 跳股权穿透与一致行动人合并核（`ownership_penetration4_core`）、快慢双通道 4 槽 ROB 保序提交 + 纪元单拍原子 A/B 热切换 + TMR 自愈顶层（`rob_ab_tmr_top`）。
 
 </details>

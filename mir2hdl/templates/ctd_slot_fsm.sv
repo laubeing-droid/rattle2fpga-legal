@@ -36,6 +36,7 @@ module ctd_slot_fsm #(
   assign s_ready = !m_valid || m_ready;
 
   localparam logic [15:0] MAX_ACTIVE_U16 = MAX_ACTIVE_OBLIGATIONS[15:0];
+  localparam logic [31:0] TERMINAL_SEQ = 32'hffff_ffff;
 
   function automatic legal_pkg::ctd_phase_e bits_to_ctd_phase(input logic [2:0] b);
     case (b)
@@ -102,6 +103,9 @@ module ctd_slot_fsm #(
       comb_status = legal_pkg::STATUS_UNIQUE;
     end else if (stale_event) begin
       comb_status = legal_pkg::STATUS_PENDING_REVIEW;
+    end else if ((s_event_seq == TERMINAL_SEQ) && (s_event_kind != 2'd3)) begin
+      // A live obligation must retain a strictly newer sequence for closure.
+      comb_status = legal_pkg::STATUS_INPUT_REJECTED;
     end else if (capacity_fault) begin
       comb_status = legal_pkg::STATUS_CAPACITY_EXCEEDED;
     end else if (!cur_valid && (s_event_kind != 2'd0)) begin
@@ -181,7 +185,8 @@ module ctd_slot_fsm #(
   // Reference admission for the current slot, independent of the implementation's status ordering.
   wire order_ok = !same_uid || ((s_event_seq > cur_last_seq) && (s_event_day >= cur_last_day));
   wire may_allocate = (s_event_kind == 2'd0) && (active_count < MAX_ACTIVE_U16);
-  wire admitted = order_ok && (cur_valid ? same_uid : may_allocate);
+  wire sequence_ok = (s_event_seq < TERMINAL_SEQ) || (s_event_kind == 2'd3);
+  wire admitted = sequence_ok && order_ok && (cur_valid ? same_uid : may_allocate);
   reg past_valid = 1'b0;
   reg [15:0] slots_in_use;
   integer slot_idx;
@@ -199,6 +204,9 @@ module ctd_slot_fsm #(
       assert(active_count <= MAX_ACTIVE_U16);
       assert(!fwd_valid || fwd_data == slot_bram[fwd_slot_id]);
       assert(write_slot == admitted);
+      if (cur_valid && same_uid && (s_event_kind == 2'd3) &&
+          (s_event_seq == TERMINAL_SEQ) && (s_event_day >= cur_last_day))
+        assert(write_slot);
       if (past_valid && $past(rst_n && s_valid && s_ready)) begin
         assert(m_valid);
         assert(m_duplicate_ignored == $past(is_dup));
@@ -210,6 +218,8 @@ module ctd_slot_fsm #(
       end
       cover(past_valid && m_valid && m_duplicate_ignored && (m_phase == legal_pkg::CTD_CLOSED));
       cover(past_valid && m_valid && (m_status == legal_pkg::STATUS_PENDING_REVIEW));
+      cover(past_valid && m_valid && (m_phase == legal_pkg::CTD_CLOSED) &&
+            $past(rst_n && s_valid && s_ready && admitted && (s_event_seq == TERMINAL_SEQ)));
     end
   end
 
@@ -217,6 +227,7 @@ module ctd_slot_fsm #(
     always @(posedge clk) begin
       if (rst_n) begin
         assert(!slot_bram[slot][149] || (slot_bram[slot][148] &&
+                                       slot_bram[slot][95:64] < TERMINAL_SEQ &&
                                        slot_bram[slot][63:32] >= slot_bram[slot][143:112]));
         if (past_valid && $past(rst_n)) begin
           if ($past(s_valid && s_ready && admitted && (s_slot_id == ADDR_BITS'(slot)))) begin
