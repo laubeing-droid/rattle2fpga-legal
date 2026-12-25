@@ -19,13 +19,19 @@ module golden_miter_ref (
   output legal_pkg::modality_e       ref_modality,
   output logic       [15:0]          ref_clause_id,
   output logic       [63:0]          ref_surcharge_cents,
-  output logic       [4:0]           ref_summary5
+  output logic       [4:0]           ref_summary5,
+  output logic       [4:0]           ref_active_mask,
+  output logic       [4:0]           ref_winner_mask
 );
 
   wire [64:0] exact_fee_sum65 = {1'b0, s_fee0} + {1'b0, s_fee1};
   assign ref_must_petition    = ({1'b0, s_assets} < exact_fee_sum65);
 
   logic ev_clash, ev_miss;
+  wire j_yes = s_ev_jurisdiction == legal_pkg::EV_TRUE_ONLY;
+  wire x_yes = s_ev_exemption == legal_pkg::EV_TRUE_ONLY;
+  wire high_amount = s_amount_cents >= 64'd10_000_000;
+  wire overdue = s_delay_days > 64'd30;
 
   always_comb begin
     ev_clash            = (s_ev_jurisdiction == legal_pkg::EV_BOTH) ||
@@ -37,6 +43,14 @@ module golden_miter_ref (
     ref_clause_id       = 16'd0;
     ref_surcharge_cents = 64'd0;
     ref_summary5        = 5'd0;
+    ref_winner_mask     = 5'd0;
+    ref_active_mask     = 5'd0;
+    if ((s_amount_cents <= 64'd10_000_000_000_000) && (s_delay_days <= 64'd3650) &&
+        !(ev_clash || ev_miss || s_has_discretion_flag)) begin
+      ref_active_mask = {j_yes && !high_amount, j_yes && high_amount && !overdue,
+                         j_yes && high_amount && overdue, j_yes && x_yes,
+                         s_ev_jurisdiction == legal_pkg::EV_FALSE_ONLY};
+    end
 
     if ((s_amount_cents > 64'd10_000_000_000_000) || (s_delay_days > 64'd3650)) begin
       ref_status   = legal_pkg::STATUS_INPUT_REJECTED;
@@ -48,19 +62,24 @@ module golden_miter_ref (
                    | (ev_clash              ? legal_pkg::YORUM_CONFLICT   : 5'd0);
     end else if (s_ev_jurisdiction == legal_pkg::EV_FALSE_ONLY) begin
       ref_status = legal_pkg::STATUS_UNIQUE; ref_modality = legal_pkg::MOD_OUT_OF_SCOPE; ref_clause_id = 16'd0; ref_summary5 = legal_pkg::YORUM_SATISFIED;
+      ref_winner_mask = 5'b00001;
     end else if (s_ev_exemption == legal_pkg::EV_TRUE_ONLY) begin
       ref_status = legal_pkg::STATUS_UNIQUE; ref_modality = legal_pkg::MOD_EXEMPT;       ref_clause_id = 16'd102; ref_summary5 = legal_pkg::YORUM_SATISFIED;
+      ref_winner_mask = 5'b00010;
     end else if (s_amount_cents >= 64'd10_000_000) begin
       if (s_delay_days > 64'd30) begin
         ref_status = legal_pkg::STATUS_UNIQUE; ref_modality = legal_pkg::MOD_PROHIBITED; ref_clause_id = 16'd205;
+        ref_winner_mask = 5'b00100;
         ref_surcharge_cents = s_amount_cents / 64'd20;
         ref_summary5 = legal_pkg::YORUM_VIOLATED;
       end else begin
         ref_status = legal_pkg::STATUS_UNIQUE; ref_modality = legal_pkg::MOD_OBLIGATED;  ref_clause_id = 16'd201;
+        ref_winner_mask = 5'b01000;
         ref_summary5 = legal_pkg::YORUM_SATISFIED | legal_pkg::YORUM_VIOLATED;
       end
     end else begin
       ref_status = legal_pkg::STATUS_UNIQUE; ref_modality = legal_pkg::MOD_PERMITTED;    ref_clause_id = 16'd100; ref_summary5 = legal_pkg::YORUM_SATISFIED;
+      ref_winner_mask = 5'b10000;
     end
   end
 
