@@ -39,7 +39,7 @@ jobs:
       - name: Check regenerated full-stack RTL
         run: |
           cargo run --locked --release --manifest-path mir2hdl/Cargo.toml -- --mode fullstack --out-dir rtl_out/fullstack
-          for source in dag_verdict_core golden_miter_ref burden_bitemporal_core ctd_slot_fsm ownership_penetration4_core pro_rata3_hamilton_core rob_ab_tmr_top; do
+          for source in dag_verdict_core golden_miter_ref burden_bitemporal_core ctd_slot_fsm ownership_penetration4_core pro_rata3_hamilton_core pro_rata3_hamilton_authorized_core rob_ab_tmr_top; do
             diff -u "rtl/$source.sv" "rtl_out/fullstack/$source.sv"
           done
 
@@ -50,8 +50,13 @@ jobs:
         run: python3 tools/vcd_to_legal_case.py
 
   antt-machine-checked-proofs:
-    name: Real AnTT Machine-Checked Proofs (--no-cache)
+    name: Real AnTT Machine-Checked Proofs (--no-cache) and ECP5 release
     runs-on: ubuntu-24.04
+    needs: [static-gates-and-rust, rtl-formal-and-parity]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -77,6 +82,20 @@ jobs:
           rustup toolchain install "$RUST_STABLE_TOOLCHAIN" --profile minimal
           rustup override set "$RUST_STABLE_TOOLCHAIN"
           bash fpga/ecp5_synth_sta.sh 2 100
+
+      - name: Attest the build bundle from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: fpga/build/legal_engine_core_k2.build.tar
+
+      - name: Store the attested bundle
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ecp5-pilot-build
+          path: fpga/build/legal_engine_core_k2.build.tar
+          if-no-files-found: error
 
 
   rtl-formal-and-parity:
@@ -141,7 +160,7 @@ jobs:
         run: |
           verilator --binary -Wall --Mdir sim/obj_dir \
             rtl/legal_pkg.sv rtl/petition2_core.sv rtl/dag_verdict_core.sv \
-            rtl/burden_bitemporal_core.sv rtl/pro_rata3_hamilton_core.sv \
+            rtl/burden_bitemporal_core.sv rtl/pro_rata3_hamilton_core.sv rtl/pro_rata3_hamilton_authorized_core.sv \
             rtl/ctd_slot_fsm.sv rtl/ownership_penetration4_core.sv \
             rtl/rob_ab_tmr_top.sv sim/tb_fullstack_parity.sv \
             --top-module tb_fullstack_parity

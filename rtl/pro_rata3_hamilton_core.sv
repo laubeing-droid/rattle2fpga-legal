@@ -2,17 +2,14 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // Proof Anchor: `RattleLegalBridge.sum3_floor_exact_dust_bound`
 // Dual-mode 3-creditor pro-rata allocator:
-//   - `HAMILTON_AUTHORIZED == 1'b0` (Default): outputs exact `(payout0..2, rounding_dust, surplus)`
-//   - `HAMILTON_AUTHORIZED == 1'b1` (Dedicated authorized instance): 3-wire stable parallel comparator network distributes
+//   - Ordinary variant: outputs exact `(payout0..2, rounding_dust, surplus)`
+//   - Dedicated authorized variant: a stable parallel comparator network distributes
 //     `rounding_dust` (< 3) by largest remainder (tie-break: index 0 > 1 > 2), setting `dust = 0`.
 //   - Full-width `InputGuard` bounds inputs to `<= 10^12` (< 2^40) so `paid * claim_i` fits in 80 bits (< 96-bit).
 
 `default_nettype none
 
-module pro_rata3_hamilton_core #(
-  // Build-time policy. Only a trusted dispatcher can route cases to an authorized instance.
-  parameter bit HAMILTON_AUTHORIZED = 1'b0
-) (
+module pro_rata3_hamilton_core (
   input  wire         clk,
   input  wire         rst_n,
 
@@ -32,6 +29,9 @@ module pro_rata3_hamilton_core #(
   output logic [63:0] m_rounding_dust,
   output logic [63:0] m_surplus
 );
+
+  // Fixed by the generator for this module variant.
+  localparam bit HAMILTON_AUTHORIZED = 1'b0;
 
   assign s_ready = !m_valid || m_ready;
 

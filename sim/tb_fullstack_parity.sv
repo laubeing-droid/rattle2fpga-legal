@@ -124,7 +124,7 @@ module tb_fullstack_parity;
 
   logic pr_auth_sr, pr_auth_mv, pr_auth_rej;
   logic [63:0] pr_auth_p0, pr_auth_p1, pr_auth_p2, pr_auth_dust, pr_auth_surp;
-  pro_rata3_hamilton_core #(.HAMILTON_AUTHORIZED(1'b1)) u_pr_authorized (
+  pro_rata3_hamilton_authorized_core u_pr_authorized (
     .clk(clk), .rst_n(rst_n), .s_valid(pr_sv), .s_ready(pr_auth_sr),
     .s_pool(pr_pool), .s_claim0(pr_c0), .s_claim1(pr_c1), .s_claim2(pr_c2),
     .m_valid(pr_auth_mv), .m_ready(1'b1), .m_input_rejected(pr_auth_rej),

@@ -7,25 +7,34 @@ TARGET_MHZ="${2:-100}"
 DEVICE="${3:-85k}"
 PACKAGE="${4:-CABGA381}"
 
+[[ "$STAGES" =~ ^[1-3]$ && "$TARGET_MHZ" =~ ^[0-9]+([.][0-9]+)?$ &&
+   "$DEVICE" =~ ^(25k|45k|85k)$ && "$PACKAGE" =~ ^[A-Z0-9]+$ ]] || exit 2
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
-mkdir -p fpga/build rtl_out
+mkdir -p "$ROOT/fpga/build"
+stage=$(mktemp -d "$ROOT/fpga/build/package.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cd "$stage"
 
-echo "=== [1/4] Generating RTL via mir2hdl (K=${STAGES} stages) ==="
-cargo run --release --manifest-path mir2hdl/Cargo.toml --quiet -- --stages "$STAGES" --out-dir rtl_out
+name="legal_engine_core_k$STAGES"
+cp "$ROOT/fpga/ecp5_constraints.lpf" design.lpf
 
-echo "=== [2/4] Yosys Synthesis for Lattice ECP5 (LFE5U-${DEVICE}) ==="
+echo "=== [1/4] Generate closed pilot policy and check AnTT ==="
+cargo run --locked --release --manifest-path "$ROOT/mir2hdl/Cargo.toml" --quiet -- \
+    --stages "$STAGES" --out-dir rtl
+python3 "$ROOT/tools/check_release_binding.py" --generated rtl --output "$name.binding.json" \
+    2>&1 | tee antt.log
+
+echo "=== [2/4] Synthesize the BIST-gated ECP5 pilot ==="
 yosys -p "
-read_verilog -sv rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_bist_top.sv
+read_verilog -sv rtl/legal_engine_core.sv rtl/legal_engine_core_bist_top.sv
 hierarchy -check -top legal_engine_core_bist_top
-synth_ecp5 -noflatten -top legal_engine_core_bist_top -json fpga/build/legal_engine_core_k${STAGES}.json
+synth_ecp5 -noflatten -top legal_engine_core_bist_top -json $name.json
 select -assert-count 1 t:legal_engine_core
 check -assert
 stat
-" | tee "fpga/build/yosys_ecp5_k${STAGES}.log" | tail -n 35
+" | tee yosys.log | tail -n 35
 
-# Verify that the actual routed top exposes the service lock and BIST status.
-python3 - "fpga/build/legal_engine_core_k${STAGES}.json" <<'PY_NETLIST'
+python3 - "$name.json" <<'PY_NETLIST'
 import json
 import sys
 
@@ -38,25 +47,24 @@ assert all(len(bits) == 1 and isinstance(bits[0], int) for bits in status)
 assert len({bits[0] for bits in status}) == len(status)
 PY_NETLIST
 
-echo "=== [3/4] nextpnr-ecp5 Place & Route + Static Timing Analysis (Target: ${TARGET_MHZ} MHz) ==="
+echo "=== [3/4] Place, route and verify the requested timing ==="
 nextpnr-ecp5 \
-    --"${DEVICE}" \
-    --package "${PACKAGE}" \
-    --speed 8 \
-    --freq "${TARGET_MHZ}" \
-    --json "fpga/build/legal_engine_core_k${STAGES}.json" \
-    --textcfg "fpga/build/legal_engine_core_k${STAGES}.config" \
-    --lpf fpga/ecp5_constraints.lpf \
-    --lpf-allow-unconstrained \
-    --seed 42 \
-    2>&1 | tee "fpga/build/nextpnr_ecp5_k${STAGES}.log" | tail -n 35
+    --"$DEVICE" --package "$PACKAGE" --speed 8 --freq "$TARGET_MHZ" \
+    --json "$name.json" --textcfg "$name.config" --lpf design.lpf \
+    --lpf-allow-unconstrained --seed 42 2>&1 | tee nextpnr.log | tail -n 35
 
-echo "=== [4/4] Packaging Deterministic ECP5 Bitstream & SHA256 Fingerprint ==="
-stage=$(mktemp -d "$ROOT/fpga/build/package.XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-name="legal_engine_core_k${STAGES}"
-ecppack --compress "fpga/build/$name.config" "$stage/$name.bit"
-python3 tools/check_release_binding.py --generated rtl_out --bitstream "$stage/$name.bit" --output "$stage/$name.binding.json"
-mv -- "$stage/$name.bit" "$stage/$name.binding.json" fpga/build/
-sha256sum "fpga/build/legal_engine_core_k${STAGES}.bit" | tee "fpga/build/legal_engine_core_k${STAGES}.bit.sha256"
-echo "=== [PASS] Lattice ECP5 P&R, STA & Bitstream Packaging Complete (K=${STAGES}) ==="
+echo "=== [4/4] Package routed image and build evidence ==="
+ecppack --compress "$name.config" "$name.bit"
+sha256sum "$name.bit" > "$name.bit.sha256"
+printf 'target_mhz=%s\ndevice=%s\npackage=%s\nspeed=8\nseed=42\nstages=%s\n' \
+    "$TARGET_MHZ" "$DEVICE" "$PACKAGE" "$STAGES" > build-recipe.txt
+sha256sum "$(command -v antt)" "$(command -v yosys)" "$(command -v nextpnr-ecp5)" \
+    "$(command -v ecppack)" "$(rustup which rustc)" "$(rustup which cargo)" > builders.sha256
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -cf "$name.build.tar" "$name.bit" "$name.bit.sha256" "$name.binding.json" \
+    "$name.json" "$name.config" design.lpf build-recipe.txt builders.sha256 \
+    antt.log yosys.log nextpnr.log rtl/
+mv -- "$name.bit" "$name.bit.sha256" "$name.binding.json" "$name.build.tar" \
+    "$name.json" "$name.config" "$ROOT/fpga/build/"
+cat "$ROOT/fpga/build/$name.bit.sha256"
+echo "=== [PASS] ECP5 timing and build evidence completed (K=$STAGES) ==="

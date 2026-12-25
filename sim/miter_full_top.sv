@@ -86,7 +86,7 @@ module miter_full_top (
   wire [15:0]                 dag_cid_a;
   wire [63:0]                 dag_sur_a;
   wire [4:0]                  dag_sum_a;
-  wire [4:0]                  dag_act_a_unused, dag_win_a_unused;
+  wire [4:0]                  dag_act_a, dag_win_a;
 
   dag_verdict_core u_dag_a (
     .clk                   (clk),
@@ -105,8 +105,8 @@ module miter_full_top (
     .m_modality            (dag_mod_a),
     .m_clause_id           (dag_cid_a),
     .m_surcharge_cents     (dag_sur_a),
-    .m_active_mask         (dag_act_a_unused),
-    .m_winner_mask         (dag_win_a_unused),
+    .m_active_mask         (dag_act_a),
+    .m_winner_mask         (dag_win_a),
     .m_summary5            (dag_sum_a)
   );
 
@@ -169,10 +169,15 @@ module miter_full_top (
     .ref_modality          (ref_mod),
     .ref_clause_id         (ref_cid),
     .ref_surcharge_cents   (ref_sur),
-    .ref_summary5          (ref_sum)
+    .ref_summary5          (ref_sum),
+    .ref_active_mask       (ref_active),
+    .ref_winner_mask       (ref_winner)
   );
 
-  logic                       exp_must;
+  logic                       exp_must, exp_valid;
+  wire                        exp_ready = !exp_valid || m_ready;
+  wire [4:0]                  ref_active, ref_winner;
+  logic [4:0]                 exp_active, exp_winner;
   legal_pkg::verdict_status_e exp_st;
   legal_pkg::modality_e       exp_mod;
   logic [15:0]                exp_cid;
@@ -182,16 +187,20 @@ module miter_full_top (
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       exp_must <= 1'b0;
+      exp_valid <= 1'b0;
+      exp_active <= 5'd0;
+      exp_winner <= 5'd0;
       exp_st   <= legal_pkg::STATUS_NO_RULE;
       exp_mod  <= legal_pkg::MOD_NONE;
       exp_cid  <= 16'd0;
       exp_sur  <= 64'd0;
       exp_sum  <= 5'd0;
-    end else begin
-      if (s_valid && pet_s_ready) begin
+    end else if (exp_ready) begin
+      exp_valid <= s_valid;
+      if (s_valid) begin
         exp_must <= ref_must;
-      end
-      if (s_valid && dag_s_ready_a) begin
+        exp_active <= ref_active;
+        exp_winner <= ref_winner;
         exp_st  <= ref_st;
         exp_mod <= ref_mod;
         exp_cid <= ref_cid;
@@ -288,12 +297,15 @@ module miter_full_top (
 `ifndef MODE_CT_ONLY
 `ifndef MODE_TMR_ONLY
       // [Assertion 1] Heterogeneous Miter Exact Equivalence (P0/P1)
-      if (pet_m_valid) begin
+      assert (pet_s_ready == exp_ready && pet_m_valid == exp_valid);
+      assert (dag_s_ready_a == exp_ready && dag_m_valid_a == exp_valid);
+      if (exp_valid) begin
         assert (pet_must == exp_must);
       end
-      if (dag_m_valid_a) begin
+      if (exp_valid) begin
         assert (dag_st_a == exp_st && dag_mod_a == exp_mod && dag_cid_a == exp_cid);
         assert (dag_sur_a == exp_sur && dag_sum_a == exp_sum);
+        assert (dag_act_a == exp_active && dag_win_a == exp_winner);
       end
 
       // Non-vacuity cover witnesses for Miter & Legal Case VCD Lifter

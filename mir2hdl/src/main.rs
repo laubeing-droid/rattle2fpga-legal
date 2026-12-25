@@ -96,7 +96,10 @@ fn main() {
     match mode.as_str() {
         "fullstack" => fullstack::emit(&out_dir).expect("emit full-stack RTL"),
         "dag" => {
-            let dag_ir = canonical_dag_verdict_ir(threshold, grace as u64);
+            let mut dag_ir = canonical_dag_verdict_ir(threshold, u64::from(grace));
+            if experimental_policy {
+                dag_ir.module_name = "dag_verdict_experimental".into();
+            }
             let opts = CodegenOptions {
                 enable_cse,
                 fault_tolerant_tmr: enable_tmr,

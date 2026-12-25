@@ -2,10 +2,7 @@
 // rtl/dag_verdict_core.sv — InputGuard + Narrowing + CSE + Static Priority DAG + 96-bit /20 + YorumOzeti5
 `default_nettype none
 
-module dag_verdict_core #(
-  parameter logic [43:0] PARAM_HIGH_VAL_CENTS = 44'd10_000_000,
-  parameter logic [11:0] PARAM_OVERDUE_DAYS   = 12'd30
-) (
+module dag_verdict_core (
   input  wire                        clk,
   input  wire                        rst_n,
   input  wire                        s_valid,
@@ -39,8 +36,8 @@ module dag_verdict_core #(
 
   // 3. CSE-deduplicated shared atomic predicates (synthesized once across all 5 rules!)
   wire cse_pred_j_true   = (s_ev_jurisdiction == legal_pkg::EV_TRUE_ONLY);
-  wire cse_pred_high_val = (amount_cents_narrow >= PARAM_HIGH_VAL_CENTS);
-  wire cse_pred_overdue  = (delay_days_narrow > PARAM_OVERDUE_DAYS);
+  wire cse_pred_high_val = (amount_cents_narrow >= 44'd@THRESHOLD@);
+  wire cse_pred_overdue  = (delay_days_narrow > 12'd@GRACE@);
 
   wire any_missing  = (s_ev_jurisdiction == legal_pkg::EV_NEITHER) ||
                       (cse_pred_j_true && (s_ev_exemption == legal_pkg::EV_NEITHER));

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the checked policy, emitted hardware and package to their exact inputs."""
+"""Check the modeled policy against the generated MIR and RTL."""
 import argparse
 import hashlib
 import json
@@ -112,7 +112,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--generated", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--bitstream", type=Path)
     args = parser.parse_args()
     validate_arithmetic_bridge(args.generated)
     proof = subprocess.run(
@@ -132,19 +131,17 @@ def main():
         "generated": [p for p in args.generated.iterdir() if p.is_file() and p.suffix in {".sv", ".sby", ".json"} and p.resolve() != args.output.resolve()],
         "fullstack_rtl": list(ROOT.glob("rtl/*.sv")),
     }
-    if args.bitstream:
-        groups["bitstream"] = [args.bitstream]
     payload = {
-        "schema": "rattle2fpga-release-binding-v1",
+        "schema": "rattle2fpga-checked-policy-v1",
         "proof": "AnTT --no-cache",
         "sha256": {
             role: {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
             for role, paths in groups.items()
         },
     }
-    # The manifest binds the actual artifacts; deployment approval is external.
+    # This is policy evidence. GitHub attests the complete release bundle after CI.
     args.output.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    print(f"[PASS] Checked certificate and artifact binding: {args.output}")
+    print(f"[PASS] Checked certificate and source projection: {args.output}")
 
 
 if __name__ == "__main__":

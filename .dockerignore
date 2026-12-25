@@ -42,6 +42,7 @@
 !rtl/ownership_penetration4_core.sv
 !rtl/petition2_core.sv
 !rtl/pro_rata3_hamilton_core.sv
+!rtl/pro_rata3_hamilton_authorized_core.sv
 !rtl/rob_ab_tmr_top.sv
 !sim/ctd_order.sby
 !sim/equiv_check.sby
@@ -68,3 +69,4 @@
 !tools/telemetry_report.py
 !tools/test_hot_update.sh
 !tools/vcd_to_legal_case.py
+!tools/verify_release_bundle.sh
