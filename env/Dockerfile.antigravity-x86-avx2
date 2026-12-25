@@ -12,10 +12,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libfl-dev libreadline-dev tcl-dev graphviz xdot jq && \
     rm -rf /var/lib/apt/lists/*
 
+RUN useradd --create-home --shell /bin/bash antigravity && \
+    install -d -o antigravity -g antigravity /opt/rustup /opt/cargo /workspace
+
 COPY VENDOR_SNAPSHOT.lock env/install_pinned_tool.sh /tmp/pinned-tools/
-RUN bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock sby /usr/local && \
+USER antigravity
+ENV HOME=/home/antigravity
+ENV PATH="$HOME/.local/bin:${PATH}"
+RUN bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock sby "$HOME/.local" && \
     bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock rustup
 
 WORKDIR /workspace
-COPY . /workspace/rattle2fpga-legal
+COPY --chown=antigravity:antigravity . /workspace/rattle2fpga-legal
 CMD ["/bin/bash", "/workspace/rattle2fpga-legal/env/verify_avx2_toolchain.sh"]
