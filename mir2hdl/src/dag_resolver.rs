@@ -25,6 +25,7 @@ pub enum DagError {
     InvalidDominatesMask { rule_index: usize, mask: u32 },
     InvalidInputPort { name: String, reason: String },
     UnknownPort(String),
+    InvalidModuleName(String),
     InvalidExpression { reason: String },
     DivisionDomainExceeded { declared_max: u64, proved_max: u64 },
     PriorityCycleDetected { cycle_nodes: Vec<usize> },
@@ -54,6 +55,10 @@ impl ExprRange {
     }
 }
 
+fn identifier_fragment(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
 /// Validates structural invariants, input and expression bounds, division certificates,
 /// and acyclicity of the static priority DAG. Rejects unproved unsigned arithmetic,
 /// self-loops, and arbitrary-length priority cycles.
@@ -68,6 +73,12 @@ pub fn validate_static_priority_dag(module: &StaticDagModuleIr) -> Result<(), Da
 
     let mut declared_ports = HashSet::new();
     for p in &module.inputs {
+        if !identifier_fragment(&p.name) || matches!(p.name.as_str(), "valid" | "ready") {
+            return Err(DagError::InvalidInputPort {
+                name: p.name.clone(),
+                reason: "invalid or reserved input port name".into(),
+            });
+        }
         if p.bus_width == 0 || p.bus_width > 64 {
             return Err(DagError::InvalidInputPort {
                 name: p.name.clone(),
@@ -497,6 +508,9 @@ pub fn emit_static_dag_sv(
     module: &StaticDagModuleIr,
     opts: CodegenOptions,
 ) -> Result<String, DagError> {
+    if !module.module_name.starts_with("dag_") || !identifier_fragment(&module.module_name) {
+        return Err(DagError::InvalidModuleName(module.module_name.clone()));
+    }
     validate_static_priority_dag(module)?;
 
     let n = module.rules.len();
@@ -605,6 +619,12 @@ pub fn emit_static_dag_sv(
     writeln!(out, "  input  wire         s_valid,").unwrap();
     writeln!(out, "  output wire         s_ready,").unwrap();
     for p in &module.inputs {
+        if !identifier_fragment(&p.name) || matches!(p.name.as_str(), "valid" | "ready") {
+            return Err(DagError::InvalidInputPort {
+                name: p.name.clone(),
+                reason: "invalid or reserved input port name".into(),
+            });
+        }
         if p.bus_width == 1 {
             writeln!(out, "  input  wire         s_{},", p.name).unwrap();
         } else {
@@ -808,7 +828,7 @@ pub fn emit_static_dag_sv(
     for (i, r) in module.rules.iter().enumerate() {
         let onehot_val = 1u64 << i;
         let onehot_lit = format!("{}'b{:0width$b}", n, onehot_val, width = n);
-        writeln!(out, "        {}: begin // Rule {}: {}", onehot_lit, i, r.rule_name).unwrap();
+        writeln!(out, "        {}: begin // Rule {}", onehot_lit, i).unwrap();
         writeln!(
             out,
             "          comb_modality  = legal_pkg::{};",

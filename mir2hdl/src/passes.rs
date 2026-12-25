@@ -28,6 +28,9 @@ pub enum LoweringError {
     InvalidPipelineStages(usize),
     BoundedLoopExceedsLimit { name: String, items: usize, limit: usize },
     UnknownOutputField(String),
+    UnsupportedPilotMir,
+    PilotSpecificationMismatch,
+    PreloweredExpressionForbidden,
 }
 
 /// Pass 1 (Step 052): Synthesizability Gate — statically rejects any non-synthesizable Rattle construct.
@@ -108,7 +111,7 @@ fn validate_expr(expr: &MirExpr) -> Result<(), LoweringError> {
             }
             validate_expr(dividend)
         }
-        MirExpr::MulShiftConst { dividend, .. } => validate_expr(dividend),
+        MirExpr::MulShiftConst { .. } => Err(LoweringError::PreloweredExpressionForbidden),
         MirExpr::LutLookup { index, .. } => validate_expr(index),
         MirExpr::Mux { cond, then_val, else_val } => {
             validate_expr(cond)?;

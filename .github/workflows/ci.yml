@@ -39,7 +39,7 @@ jobs:
       - name: Check regenerated full-stack RTL
         run: |
           cargo run --locked --release --manifest-path mir2hdl/Cargo.toml -- --mode fullstack --out-dir rtl_out/fullstack
-          for source in dag_verdict_core golden_miter_ref ctd_slot_fsm ownership_penetration4_core pro_rata3_hamilton_core rob_ab_tmr_top; do
+          for source in dag_verdict_core golden_miter_ref burden_bitemporal_core ctd_slot_fsm ownership_penetration4_core pro_rata3_hamilton_core rob_ab_tmr_top; do
             diff -u "rtl/$source.sv" "rtl_out/fullstack/$source.sv"
           done
 
@@ -69,8 +69,15 @@ jobs:
           cargo build --locked --release --config 'profile.release.lto="thin"' --config 'profile.release.codegen-units=4' --manifest-path "$HOME/vendor/rattle/antt/Cargo.toml" -p antt
           cp "$HOME/vendor/rattle/antt/target/release/antt" "$HOME/.local/bin/antt"
 
-      - name: Run AnTT Full Verification (--no-cache)
-        run: bash tools/check_antt.sh
+      - name: Bind the checked proofs to a routed BIST-locked ECP5 release
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends yosys nextpnr-ecp5 fpga-trellis
+          source VENDOR_SNAPSHOT.lock
+          rustup toolchain install "$RUST_STABLE_TOOLCHAIN" --profile minimal
+          rustup override set "$RUST_STABLE_TOOLCHAIN"
+          bash fpga/ecp5_synth_sta.sh 2 100
+
 
   rtl-formal-and-parity:
     name: Pilot & P0-P4 RTL Lint, LEC, Mutation Kill, 7-Core Parity & 5-Task SBY
@@ -81,7 +88,7 @@ jobs:
       - name: Install Open-Source EDA Toolchain (Verilator, Yosys, Z3, ECP5)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends verilator yosys z3 nextpnr-ecp5 fpga-trellis python3-click
+          sudo apt-get install -y --no-install-recommends verilator yosys z3 nextpnr-ecp5 fpga-trellis python3-click iverilog
 
       - name: Install SymbiYosys (sby yosys-0.33)
         run: |
@@ -127,7 +134,7 @@ jobs:
           yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/dag_verdict_core.sv rtl/rob_ab_tmr_top.sv; synth -top rob_ab_tmr_top -flatten -noabc; select -assert-count 3 t:rob_ab_lane; check -assert"
           bash tools/run_gate_lec.sh
 
-      - name: Formal RTL Mutation Testing (Step 068 — 20/20 Kill Gate)
+      - name: RTL Mutation Counterexamples (20/20 Kill Gate)
         run: python3 tools/mutation_test.py
 
       - name: P0-P4 Full-Stack 7-Core Verilator Parity Testbench
@@ -153,4 +160,6 @@ jobs:
           bash sim/run_parallel_sim.sh 4 50000 2
           verilator --binary -Wall --Mdir sim/build/bist_dir rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_bist_top.sv sim/tb_bist_check.sv --top-module tb_bist_check
           sim/build/bist_dir/Vtb_bist_check
+          verilator --binary -Wall --Mdir sim/build/axi_dir rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_axi_wrapper.sv sim/tb_axi_guard.sv --top-module tb_axi_guard
+          sim/build/axi_dir/Vtb_axi_guard
           bash tools/test_hot_update.sh

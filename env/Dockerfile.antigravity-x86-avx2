@@ -25,6 +25,20 @@ RUN --mount=type=cache,id=rattle2fpga-rustup-downloads,target=/opt/rustup/downlo
     bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock rustup \
         "/opt/rustup/downloads/rustup-init-$(uname -m)"
 
-WORKDIR /workspace
-COPY --chown=antigravity:antigravity . /workspace/rattle2fpga-legal
+WORKDIR /workspace/rattle2fpga-legal
+COPY --chown=antigravity:antigravity VENDOR_SNAPSHOT.lock ./
+COPY --chown=antigravity:antigravity env/*.sh env/
+COPY --chown=antigravity:antigravity mir2hdl/Cargo.* mir2hdl/
+COPY --chown=antigravity:antigravity mir2hdl/src/*.rs mir2hdl/src/
+COPY --chown=antigravity:antigravity mir2hdl/templates/*.sv mir2hdl/templates/
+COPY --chown=antigravity:antigravity crates/legal_ref_x86/Cargo.* crates/legal_ref_x86/
+COPY --chown=antigravity:antigravity crates/legal_ref_x86/src/*.rs crates/legal_ref_x86/src/
+COPY --chown=antigravity:antigravity crates/legal_engine/src/*.rt crates/legal_engine/src/
+COPY --chown=antigravity:antigravity contracts/*.rt contracts/*.antt contracts/
+COPY --chown=antigravity:antigravity specs_antt/antt-project.json specs_antt/
+COPY --chown=antigravity:antigravity specs_antt/src/*.antt specs_antt/src/
+COPY --chown=antigravity:antigravity rtl/*.sv rtl/
+COPY --chown=antigravity:antigravity sim/*.sv sim/*.sby sim/*.cpp sim/*.sh sim/
+COPY --chown=antigravity:antigravity tools/*.sh tools/*.py tools/
+COPY --chown=antigravity:antigravity fpga/*.sh fpga/*.lpf fpga/
 CMD ["/bin/bash", "/workspace/rattle2fpga-legal/env/verify_avx2_toolchain.sh"]

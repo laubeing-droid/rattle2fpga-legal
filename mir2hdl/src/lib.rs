@@ -549,6 +549,22 @@ mod tests {
     }
 
     #[test]
+    fn specialized_pilot_rejects_a_different_dividend_and_module() {
+        let mut spec = pilot_spec();
+        let surcharge = &mut spec.rules[2].assignments[2].1;
+        if let LegacyMirExpr::DivConst { dividend, .. } = surcharge {
+            *dividend = Box::new(LegacyMirExpr::ConstUInt { width: 64, value: 100 });
+        } else {
+            panic!("Expected the canonical surcharge division");
+        }
+        assert!(matches!(generate_all_artifacts(&spec), Err(LoweringError::UnsupportedPilotMir)));
+
+        let mut spec = pilot_spec();
+        spec.module_name = "unreviewed_pilot_core".into();
+        assert!(matches!(generate_all_artifacts(&spec), Err(LoweringError::UnsupportedPilotMir)));
+    }
+
+    #[test]
     fn supports_1_2_and_3_stage_pipelining() {
         for k in [1usize, 2, 3] {
             let spec = legal_engine_pilot_mir(k, 10_000_000, 30, 1_000_000_000_000_000);

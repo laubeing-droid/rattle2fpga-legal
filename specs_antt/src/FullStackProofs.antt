@@ -959,3 +959,15 @@ pub ownership_total_bps_bounded :
   → bps0 ≤ 10000 → bps1 ≤ 10000 → bps2 ≤ 10000 → bps3 ≤ 10000
   → ownership_total_bps4 reach bps0 bps1 bps2 bps3 ≤ 40000
 ownership_total_bps_bounded reach bps0 bps1 bps2 bps3 h0 h1 h2 h3 = grind
+
+-- Admission binds ordinary live events to the next ordinal and the trusted
+-- observation date. The previous ordering proof continues to apply.
+abbrev pub ctd_consecutive_observed : (last_seq last_day seq day observed_day : ℕ) → Bool
+ctd_consecutive_observed last_seq last_day seq day observed_day =
+  leb seq (last_seq + 1) && (ctd_event_in_order last_seq last_day seq day && leb day observed_day)
+
+pub ctd_consecutive_observed_sound :
+  (last_seq last_day seq day observed_day : ℕ)
+  → ctd_consecutive_observed last_seq last_day seq day observed_day ≡ true
+  → (seq ≡ last_seq + 1) × ((last_day ≤ day) × (day ≤ observed_day))
+ctd_consecutive_observed_sound last_seq last_day seq day observed_day accepted = grind
