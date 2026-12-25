@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
+use mir2hdl::ir::legacy::{pilot_proof_matches, PILOT_AMOUNT_THRESHOLD, PILOT_GRACE_DAYS};
 use mir2hdl::{canonical_dag_verdict_ir, MirExpr};
 use std::fmt::Write;
 use crate::write_artifact;
@@ -6,8 +7,11 @@ use std::io;
 use std::path::Path;
 
 pub fn emit(out_dir: &Path) -> io::Result<()> {
+    if !pilot_proof_matches() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "proved legal policy differs from the emitter"));
+    }
     let mut cases = String::new();
-    for rule in canonical_dag_verdict_ir(10_000_000, 30).rules {
+    for rule in canonical_dag_verdict_ir(PILOT_AMOUNT_THRESHOLD, u64::from(PILOT_GRACE_DAYS)).rules {
         let surcharge = match rule.amount_expr {
             None => "64'd0",
             Some(MirExpr::DivConst { dividend, divisor: 20, .. })
@@ -48,6 +52,7 @@ pub fn emit(out_dir: &Path) -> io::Result<()> {
     )?;
     for (name, template) in [
         ("rob_ab_tmr_top", include_str!("../templates/rob_ab_tmr_top.sv")),
+        ("burden_bitemporal_core", include_str!("../templates/burden_bitemporal_core.sv")),
         ("ctd_slot_fsm", include_str!("../templates/ctd_slot_fsm.sv")),
         ("ownership_penetration4_core", include_str!("../templates/ownership_penetration4_core.sv")),
         ("pro_rata3_hamilton_core", include_str!("../templates/pro_rata3_hamilton_core.sv")),

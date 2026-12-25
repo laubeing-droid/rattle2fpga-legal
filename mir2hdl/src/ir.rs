@@ -421,13 +421,43 @@ pub mod legacy {
         })
     }
 
+    const PILOT_PROOF: &str = include_str!("../../specs_antt/src/LegalClauseModel.antt");
+
+    // The pilot backend supports this closed, proved verdict grammar. Match the
+    // complete definition and constant declarations before advertising release policy.
+    pub fn pilot_proof_matches() -> bool {
+        let definitions = PILOT_PROOF.lines()
+            .map(|line| line.split("--").next().unwrap_or_default().trim())
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>().join(" ");
+        for (name, value) in [
+            ("THRESHOLD_HIGH_AMOUNT", PILOT_AMOUNT_THRESHOLD),
+            ("MAX_GRACE_DAYS", u64::from(PILOT_GRACE_DAYS)),
+            ("MAX_SAFE_AMOUNT", PILOT_MAX_SAFE_AMOUNT),
+        ] {
+            if !definitions.contains(&format!("abbrev pub {name} : ℕ {name} = {value} ")) {
+                return false;
+            }
+        }
+        let verdict = "abbrev pub eval_verdict_frame : FactFrame → VerdictFrame eval_verdict_frame f = \
+            cond f.in_jurisdiction (cond f.has_exemption \
+            (record { modality_code = 3; clause_id = 102; penalty_surcharge_cents = 0 }) \
+            (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents && ltb MAX_GRACE_DAYS f.delay_days) \
+            (record { modality_code = 2; clause_id = 205; penalty_surcharge_cents = f.amount_cents / 20 }) \
+            (cond (leb THRESHOLD_HIGH_AMOUNT f.amount_cents) \
+            (record { modality_code = 1; clause_id = 201; penalty_surcharge_cents = 0 }) \
+            (record { modality_code = 0; clause_id = 100; penalty_surcharge_cents = 0 })))) \
+            (record { modality_code = 4; clause_id = 0; penalty_surcharge_cents = 0 }) pub ";
+        definitions.contains(verdict)
+    }
+
     pub const PILOT_AMOUNT_THRESHOLD: u64 = 10_000_000;
     pub const PILOT_GRACE_DAYS: u32 = 30;
     pub const PILOT_MAX_SAFE_AMOUNT: u64 = 1_000_000_000_000_000;
 
     impl MirModuleSpec {
         pub fn uses_frozen_pilot_policy(&self) -> bool {
-            *self == legal_engine_pilot_mir(
+            pilot_proof_matches() && *self == legal_engine_pilot_mir(
                 self.pipeline_stages,
                 PILOT_AMOUNT_THRESHOLD,
                 PILOT_GRACE_DAYS,

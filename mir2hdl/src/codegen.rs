@@ -11,7 +11,7 @@
 //! - `miter_equiv.sv` & `miter_equiv.sby`: SymbiYosys formal Miter equivalence proof certificate
 //! - `register_field_map.json` & `verified_legal_engine.mir.json`: machine-readable metadata snapshots
 
-use crate::ir::legacy::{MirExpr, MirModuleSpec, RegisterBitMap};
+use crate::ir::legacy::{legal_engine_pilot_mir, pilot_proof_matches, MirExpr, MirModuleSpec, RegisterBitMap};
 use crate::passes::{
     compute_register_bit_map, strength_reduce_dividers, LoweringError, DIV20_MAGIC,
 };
@@ -47,14 +47,8 @@ fn emit_sv_expr(expr: &MirExpr) -> String {
         MirExpr::DivConst { dividend, divisor, width, .. } => {
             format!("({} / {}'d{})", emit_sv_expr(dividend), width, divisor)
         }
-        MirExpr::MulShiftConst { dividend, pre_shift, magic, post_shift, .. } => {
-            if *magic == 1 && *post_shift == 0 {
-                format!("({} >> {})", emit_sv_expr(dividend), pre_shift)
-            } else {
-                // Uses pre-computed comb_surcharge_div20 wire (96-bit divider-free multiply-shift)
-                let _ = dividend;
-                "comb_surcharge_div20".to_string()
-            }
+        MirExpr::MulShiftConst { width, dividend, pre_shift, magic, post_shift } => {
+            format!("{width}'((((128'({}) >> {pre_shift}) * 128'd{magic}) >> {post_shift}))", emit_sv_expr(dividend))
         }
         MirExpr::LutLookup { table_name, index, .. } => {
             format!("{}[{}]", table_name, emit_sv_expr(index))
@@ -71,6 +65,19 @@ fn emit_sv_expr(expr: &MirExpr) -> String {
 }
 
 pub fn generate_all_artifacts(spec: &MirModuleSpec) -> Result<GeneratedArtifacts, LoweringError> {
+    // This specialized backend implements the pilot ABI and its one certified
+    // surcharge expression. Reject other programs before either DUT or reference
+    // emission, including modified operands, identifiers, and pre-lowered nodes.
+    crate::passes::check_synthesizable_subset(spec)?;
+    if !pilot_proof_matches() {
+        return Err(LoweringError::PilotSpecificationMismatch);
+    }
+    let supported = legal_engine_pilot_mir(
+        spec.pipeline_stages, spec.threshold_high_amount, spec.max_grace_days, spec.max_safe_amount,
+    );
+    if *spec != supported || spec.max_safe_amount > crate::passes::DIV20_PROVED_MAX {
+        return Err(LoweringError::UnsupportedPilotMir);
+    }
     let reduced = strength_reduce_dividers(spec)?;
     let bit_map = compute_register_bit_map(&reduced);
 
@@ -178,7 +185,13 @@ fn emit_ref_comb_sv(spec: &MirModuleSpec) -> String {
         let kw = if idx == 0 { "if" } else { "end else if" };
         writeln!(out, "        {} ({}) begin // {}", kw, emit_sv_expr(&rule.condition), rule.label).unwrap();
         for (name, expr) in &rule.assignments {
-            writeln!(out, "            {} = {};", name, emit_sv_expr(expr)).unwrap();
+            // The verified pilot ABI has exactly one nonzero surcharge.
+            let value = if name == "penalty_surcharge_cents" && matches!(expr, MirExpr::MulShiftConst { .. }) {
+                "comb_surcharge_div20".to_string()
+            } else {
+                emit_sv_expr(expr)
+            };
+            writeln!(out, "            {name} = {value};").unwrap();
         }
     }
     if !spec.rules.is_empty() {
@@ -464,6 +477,10 @@ fn emit_axi_wrapper_sv(spec: &MirModuleSpec, _map: &RegisterBitMap) -> String {
     writeln!(out, "    /* verilator lint_off UNUSEDSIGNAL */").unwrap();
     writeln!(out, "    input  wire [127:0] s_axis_tdata,").unwrap();
     writeln!(out, "    /* verilator lint_on UNUSEDSIGNAL */").unwrap();
+    writeln!(out, "    // Separate trusted local ingress supplies one verified fact word per request.").unwrap();
+    writeln!(out, "    input  wire         verified_fact_valid,").unwrap();
+    writeln!(out, "    output wire         verified_fact_ready,").unwrap();
+    writeln!(out, "    input  wire [97:0]  verified_fact,").unwrap();
     writeln!(out, "    // AXI4-Stream Master (VerdictFrame + hw_fault_out packed into 128-bit TDATA)").unwrap();
     writeln!(out, "    output wire         m_axis_tvalid,").unwrap();
     writeln!(out, "    input  wire         m_axis_tready,").unwrap();
@@ -479,11 +496,24 @@ fn emit_axi_wrapper_sv(spec: &MirModuleSpec, _map: &RegisterBitMap) -> String {
     writeln!(out, "    input  wire         s_axil_rready").unwrap();
     writeln!(out, ");").unwrap();
     writeln!(out, "    wire rst = !aresetn;").unwrap();
-    writeln!(out, "    wire        in_jurisdiction = s_axis_tdata[0];").unwrap();
-    writeln!(out, "    wire [63:0] amount_cents    = s_axis_tdata[64:1];").unwrap();
-    writeln!(out, "    wire [31:0] delay_days      = s_axis_tdata[96:65];").unwrap();
-    writeln!(out, "    wire        has_exemption   = s_axis_tdata[97];").unwrap();
-    writeln!(out, "    wire [7:0]  in_parity8      = s_axis_tdata[105:98];\n").unwrap();
+
+    writeln!(out, "    wire core_in_ready;").unwrap();
+    writeln!(out, "    wire request_valid = aresetn && s_axis_tvalid && verified_fact_valid;").unwrap();
+    writeln!(out, "    assign s_axis_tready = aresetn && core_in_ready && verified_fact_valid;").unwrap();
+    writeln!(out, "    assign verified_fact_ready = aresetn && core_in_ready && s_axis_tvalid;").unwrap();
+    writeln!(out, "    wire        in_jurisdiction = verified_fact[0];").unwrap();
+    writeln!(out, "    wire [63:0] amount_cents    = verified_fact[64:1];").unwrap();
+    writeln!(out, "    wire [31:0] delay_days      = verified_fact[96:65];").unwrap();
+    writeln!(out, "    wire        has_exemption   = verified_fact[97];").unwrap();
+    writeln!(out, "    wire [7:0] expected_parity8 = {{6'd0, has_exemption, in_jurisdiction}} ^ 8'hA5").unwrap();
+    for bit in (0..64).step_by(8) {
+        writeln!(out, "        ^ amount_cents[{}:{bit}]", bit + 7).unwrap();
+    }
+    for bit in (0..32).step_by(8) {
+        writeln!(out, "        ^ delay_days[{}:{bit}]{}", bit + 7, if bit == 24 { ";" } else { "" }).unwrap();
+    }
+    writeln!(out, "    wire transport_mismatch = s_axis_tdata[105:0] != {{expected_parity8, verified_fact}};").unwrap();
+    writeln!(out, "    wire [7:0] in_parity8 = expected_parity8 ^ {{7'd0, transport_mismatch}};\n").unwrap();
 
     writeln!(out, "    wire        core_out_valid, core_hw_fault;").unwrap();
     writeln!(out, "    wire [7:0]  modality_code;").unwrap();
@@ -492,7 +522,7 @@ fn emit_axi_wrapper_sv(spec: &MirModuleSpec, _map: &RegisterBitMap) -> String {
 
     writeln!(out, "    {} u_core (", spec.module_name).unwrap();
     writeln!(out, "        .clk(aclk), .rst(rst),").unwrap();
-    writeln!(out, "        .in_valid(s_axis_tvalid), .in_ready(s_axis_tready),").unwrap();
+    writeln!(out, "        .in_valid(request_valid), .in_ready(core_in_ready),").unwrap();
     writeln!(out, "        .in_jurisdiction(in_jurisdiction), .amount_cents(amount_cents),").unwrap();
     writeln!(out, "        .delay_days(delay_days), .has_exemption(has_exemption), .in_parity8(in_parity8),").unwrap();
     writeln!(out, "        .out_valid(core_out_valid), .out_ready(m_axis_tready), .hw_fault_out(core_hw_fault),").unwrap();
@@ -948,6 +978,24 @@ fn emit_mir_snapshot_json(spec: &MirModuleSpec) -> String {
     writeln!(out, "    \"extern_ffi\": {},", spec.contains_extern_ffi).unwrap();
     writeln!(out, "    \"recursion\": {}", spec.contains_recursion).unwrap();
     writeln!(out, "  }},").unwrap();
+    writeln!(out, "  \"default_outputs\": {{").unwrap();
+    for (i, (name, value)) in spec.default_outputs.iter().enumerate() {
+        let comma = if i + 1 == spec.default_outputs.len() { "" } else { "," };
+        writeln!(out, "    \"{name}\": \"{}\"{comma}", emit_sv_expr(value)).unwrap();
+    }
+    writeln!(out, "  }},").unwrap();
+    writeln!(out, "  \"rules\": [").unwrap();
+    for (i, rule) in spec.rules.iter().enumerate() {
+        writeln!(out, "    {{\"label\": \"{}\", \"condition\": \"{}\", \"assignments\": {{",
+            rule.label, emit_sv_expr(&rule.condition)).unwrap();
+        for (j, (name, value)) in rule.assignments.iter().enumerate() {
+            let comma = if j + 1 == rule.assignments.len() { "" } else { "," };
+            writeln!(out, "      \"{name}\": \"{}\"{comma}", emit_sv_expr(value)).unwrap();
+        }
+        let comma = if i + 1 == spec.rules.len() { "" } else { "," };
+        writeln!(out, "    }}}}{comma}").unwrap();
+    }
+    writeln!(out, "  ],").unwrap();
     writeln!(out, "  \"rule_count\": {}", spec.rules.len()).unwrap();
     writeln!(out, "}}").unwrap();
     out

@@ -2,7 +2,7 @@
 // sim/tb_fullstack_parity.sv — Cycle-Accurate Verilator Regression for ALL 7 P0-P4 RTL Cores:
 //   1. petition2_core              (P0 overflow-free bankruptcy fee check)
 //   2. dag_verdict_core            (P0/P1 InputGuard + narrowed 44b/12b + CSE + DAG + 96b /20 + YorumOzeti5)
-//   3. burden_bitemporal_core      (P2/P3 stage burden presumption + bitemporal Lex Mitior + monotonicity guard)
+//   3. burden_bitemporal_core      (P2/P3 stage burden presumption + bitemporal Lex Mitior + immutable policy)
 //   4. pro_rata3_hamilton_core     (P2/P4 base dust/surplus conservation + Hamilton parallel rank network)
 //   5. ctd_slot_fsm                (P3 150-bit BRAM slot + RAW bypass + idempotence + capacity exhaustion guard)
 //   6. ownership_penetration4_core (P4 4x4 3-hop beneficial ownership penetration & cycle detection)
@@ -71,8 +71,8 @@ module tb_fullstack_parity;
   // -------------------------------------------------------------------------
   // 3. P2/P3 burden_bitemporal_core
   // -------------------------------------------------------------------------
-  logic           cfg_wr, cfg_fault, bb_sv, bb_sr, bb_mv, bb_mitigated, bb_rev;
-  logic [63:0]    cfg_t0, cfg_t1, bb_pen;
+  logic           bb_sv, bb_sr, bb_mv, bb_mitigated, bb_rev;
+  logic [63:0]    bb_pen;
   logic [1:0]     bb_ev;
   logic [7:0]     bb_stage;
   logic [31:0]    bb_ev_day, bb_eval_day;
@@ -81,13 +81,6 @@ module tb_fullstack_parity;
   burden_bitemporal_core u_bb (
     .clk                     (clk),
     .rst_n                   (rst_n),
-    .cfg_wr_en               (cfg_wr),
-    .cfg_tier0_Floor         (cfg_t0),
-    .cfg_tier1_Floor         (cfg_t1),
-    .cfg_old_flat_penalty    (64'd500_000),
-    .cfg_new_flat_penalty    (64'd300_000),
-    .cfg_cutover_day         (32'd20_000),
-    .cfg_fault_non_monotonic (cfg_fault),
     .s_valid                 (bb_sv),
     .s_ready                 (bb_sr),
     .s_evidence              (bb_ev),
@@ -162,6 +155,7 @@ module tb_fullstack_parity;
     .ingress_slot_id     (ctd_slot),
     .ingress_obligation_uid (ctd_uid),
     .ingress_event_kind  (ctd_kind),
+    .ingress_as_of_day   (32'd50),
     .s_event_day         (ctd_day),
     .s_cure_window_days  (16'd5),
     .s_event_seq         (ctd_seq),
@@ -236,7 +230,6 @@ module tb_fullstack_parity;
     pet_sv = 1'b0; pet_a = 64'd0; pet_f0 = 64'd0; pet_f1 = 64'd0;
     dag_sv = 1'b0; dag_ev_j = EV_NEITHER; dag_ev_e = EV_NEITHER;
     dag_disc = 1'b0; dag_amt = 64'd0; dag_delay = 64'd0; dag_inj_cyc = 1'b0;
-    cfg_wr = 1'b0; cfg_t0 = 64'd0; cfg_t1 = 64'd0;
     bb_sv = 1'b0; bb_ev = EV_NEITHER; bb_stage = 8'd0; bb_ev_day = 32'd0; bb_eval_day = 32'd0;
     pr_sv = 1'b0; pr_pool = 64'd0; pr_c0 = 64'd0; pr_c1 = 64'd0; pr_c2 = 64'd0;
     ctd_authorized = 1'b1; ctd_bank = 1'b0;
@@ -325,18 +318,9 @@ module tb_fullstack_parity;
     dag_sv = 1'b0;
 
     // -----------------------------------------------------------------------
-    // [3/7] P2/P3 burden_bitemporal_core: Monotonicity Guard + Inverted Burden + Lex Mitior
+    // [3/7] P2/P3 burden_bitemporal_core: Fixed Policy + Inverted Burden + Lex Mitior
     // -----------------------------------------------------------------------
     @(negedge clk);
-    cfg_wr = 1'b1;
-    cfg_t0 = 64'd500;
-    cfg_t1 = 64'd100; // Illegal non-monotonic!
-    @(posedge clk); #1;
-    if (!cfg_fault)
-      $fatal(1, "C5 Monotonicity guard failed to flag tier1 < tier0");
-
-    @(negedge clk);
-    cfg_wr      = 1'b0;
     bb_ev       = EV_NEITHER;
     bb_stage    = 8'd2;
     bb_ev_day   = 32'd19_990;
@@ -384,6 +368,14 @@ module tb_fullstack_parity;
 
     // 5b. Fill slot 1 (cap=2 now reached), then slot 2 must fail with STATUS_CAPACITY_EXCEEDED
     // Closing and retransmitting an accepted event return the same obligation result.
+    @(negedge clk); ctd_kind = 2'd2; ctd_day = 32'd13; ctd_seq = 32'd4;
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_INPUT_REJECTED || ctd_ph !== CTD_CURED)
+      $fatal(1, "CTD sequence gap changed the state");
+    @(negedge clk); ctd_day = 32'd51; ctd_seq = 32'd3;
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_INPUT_REJECTED || ctd_ph !== CTD_CURED)
+      $fatal(1, "CTD observation date rejection changed the state");
     @(negedge clk); ctd_kind = 2'd3; ctd_day = 32'd13; ctd_seq = 32'd3;
     @(posedge clk); #1;
     if (!ctd_mv || ctd_st !== STATUS_UNIQUE || ctd_ph !== CTD_CLOSED || !ctd_be || ctd_dup)

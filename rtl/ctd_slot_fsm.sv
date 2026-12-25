@@ -3,7 +3,7 @@
 // Phase 3 Complete Stateful CTD Engine:
 //   - 150-bit BRAM slot per obligation instance
 //   - 1-stage RAW bypass forwarding for back-to-back same-entity events
-//   - Sequence deduplication and monotonic event day
+//   - Consecutive sequences, duplicate suppression, and event dates bounded by trusted observation
 //   - Monotonic `breached_ever` preservation (`CTD_CURED` never erases primary breach history)
 //   - Two trusted ingress banks with independently reserved capacity.
 //     NUM_SLOTS is the total address space (2**ADDR_BITS); each bank has
@@ -28,6 +28,8 @@ module ctd_slot_fsm #(
   input  wire  [ADDR_BITS-2:0]       ingress_slot_id,
   input  wire  [31:0]                ingress_obligation_uid,
   input  wire  [1:0]                 ingress_event_kind, // 0=breach, 1=cure, 2=audit, 3=close
+  // The ingress supplies its current observed day, separately from the event's date.
+  input  wire  [31:0]                ingress_as_of_day,
   input  wire  [31:0]                s_event_day,
   input  wire  [15:0]                s_cure_window_days,
   input  wire  [31:0]                s_event_seq,
@@ -75,6 +77,7 @@ module ctd_slot_fsm #(
   logic [31:0] cur_start_day, cur_last_seq, cur_last_day, cur_uid, nxt_start_day;
   logic [15:0] cur_window, nxt_window;
   logic same_uid, is_dup, stale_event, capacity_fault, write_slot;
+  logic terminal_close, next_sequence, credible_day;
   legal_pkg::verdict_status_e comb_status;
 
   always_comb begin
@@ -94,6 +97,12 @@ module ctd_slot_fsm #(
     is_dup = same_uid && (s_event_seq == cur_last_seq);
     stale_event = same_uid && !is_dup &&
                   ((s_event_seq < cur_last_seq) || (s_event_day < cur_last_day));
+    terminal_close = cur_valid && same_uid &&
+                     (ingress_event_kind == 2'd3) && (s_event_seq == TERMINAL_SEQ);
+    next_sequence = same_uid ?
+                    (cur_last_seq < TERMINAL_SEQ && (s_event_seq == cur_last_seq + 32'd1)) :
+                    (s_event_seq == 32'd1);
+    credible_day = s_event_day <= ingress_as_of_day;
     capacity_fault = (cur_valid && !same_uid) ||
                      (!cur_valid && (ingress_event_kind == 2'd0) && (active_count[ingress_bank] >= BANK_QUOTA));
 
@@ -117,9 +126,11 @@ module ctd_slot_fsm #(
     end else if ((s_event_seq == TERMINAL_SEQ) && (ingress_event_kind != 2'd3)) begin
       // A live obligation must retain a strictly newer sequence for closure.
       comb_status = legal_pkg::STATUS_INPUT_REJECTED;
+    end else if (!credible_day) begin
+      comb_status = legal_pkg::STATUS_INPUT_REJECTED;
     end else if (capacity_fault) begin
       comb_status = legal_pkg::STATUS_CAPACITY_EXCEEDED;
-    end else if (!cur_valid && (ingress_event_kind != 2'd0)) begin
+    end else if (!(next_sequence || terminal_close) || (!cur_valid && (ingress_event_kind != 2'd0))) begin
       comb_status = legal_pkg::STATUS_INPUT_REJECTED;
     end else begin
       write_slot = 1'b1;
@@ -200,7 +211,12 @@ module ctd_slot_fsm #(
   wire order_ok = !same_uid || ((s_event_seq > cur_last_seq) && (s_event_day >= cur_last_day));
   wire may_allocate = (ingress_event_kind == 2'd0) && (active_count[ingress_bank] < BANK_QUOTA);
   wire sequence_ok = (s_event_seq < TERMINAL_SEQ) || (ingress_event_kind == 2'd3);
-  wire admitted = ingress_event_authorized && sequence_ok && order_ok && (cur_valid ? same_uid : may_allocate);
+  wire consecutive = same_uid ?
+      ({1'b0, s_event_seq} == ({1'b0, cur_last_seq} + 33'd1)) : (s_event_seq == 32'd1);
+  wire closure = cur_valid && same_uid && (s_event_seq == TERMINAL_SEQ) && (ingress_event_kind == 2'd3);
+  wire admitted = ingress_event_authorized && sequence_ok && order_ok &&
+                  (consecutive || closure) && (s_event_day <= ingress_as_of_day) &&
+                  (cur_valid ? same_uid : may_allocate);
   reg past_valid = 1'b0;
   for (genvar bank = 0; bank < 2; bank = bank + 1) begin : check_bank
     reg [15:0] slots_in_use;
@@ -225,7 +241,7 @@ module ctd_slot_fsm #(
       assert(!fwd_valid || fwd_data == slot_bram[fwd_slot_id]);
       assert(write_slot == admitted);
       if (cur_valid && same_uid && (ingress_event_kind == 2'd3) &&
-          (s_event_seq == TERMINAL_SEQ) && (s_event_day >= cur_last_day))
+          (s_event_seq == TERMINAL_SEQ) && (s_event_day >= cur_last_day) && (s_event_day <= ingress_as_of_day))
         assert(write_slot);
       if (past_valid && $past(rst_n && s_valid && s_ready)) begin
         assert(m_valid);
@@ -261,6 +277,11 @@ module ctd_slot_fsm #(
             assert(slot_bram[slot][149] == $past(ingress_event_kind != 2'd3));
             assert(slot_bram[slot][148]);
             assert(slot_bram[slot][95:0] == $past({s_event_seq, s_event_day, ingress_obligation_uid}));
+            assert(slot_bram[slot][63:32] <= $past(ingress_as_of_day));
+            if ($past(cur_valid && (ingress_event_kind != 2'd3)))
+              assert({1'b0, slot_bram[slot][95:64]} == {1'b0, $past(cur_last_seq)} + 33'd1);
+            if (!$past(same_uid))
+              assert(slot_bram[slot][95:64] == 32'd1);
           end else begin
             assert(slot_bram[slot] == $past(slot_bram[slot]));
           end

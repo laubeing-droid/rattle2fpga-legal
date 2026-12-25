@@ -17,9 +17,26 @@ cargo run --release --manifest-path mir2hdl/Cargo.toml --quiet -- --stages "$STA
 echo "=== [2/4] Yosys Synthesis for Lattice ECP5 (LFE5U-${DEVICE}) ==="
 yosys -p "
 read_verilog -sv rtl_out/legal_engine_core.sv rtl_out/legal_engine_core_bist_top.sv
-synth_ecp5 -top legal_engine_core -json fpga/build/legal_engine_core_k${STAGES}.json
+hierarchy -check -top legal_engine_core_bist_top
+synth_ecp5 -noflatten -top legal_engine_core_bist_top -json fpga/build/legal_engine_core_k${STAGES}.json
+select -assert-count 1 t:legal_engine_core
+check -assert
 stat
 " | tee "fpga/build/yosys_ecp5_k${STAGES}.log" | tail -n 35
+
+# Verify that the actual routed top exposes the service lock and BIST status.
+python3 - "fpga/build/legal_engine_core_k${STAGES}.json" <<'PY_NETLIST'
+import json
+import sys
+
+modules = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
+top = modules["legal_engine_core_bist_top"]
+assert int(top["attributes"]["top"], 2) == 1
+ports = top["ports"]
+status = [ports[name]["bits"] for name in ("bist_done", "bist_pass", "ext_in_ready")]
+assert all(len(bits) == 1 and isinstance(bits[0], int) for bits in status)
+assert len({bits[0] for bits in status}) == len(status)
+PY_NETLIST
 
 echo "=== [3/4] nextpnr-ecp5 Place & Route + Static Timing Analysis (Target: ${TARGET_MHZ} MHz) ==="
 nextpnr-ecp5 \
@@ -35,6 +52,11 @@ nextpnr-ecp5 \
     2>&1 | tee "fpga/build/nextpnr_ecp5_k${STAGES}.log" | tail -n 35
 
 echo "=== [4/4] Packaging Deterministic ECP5 Bitstream & SHA256 Fingerprint ==="
-ecppack --compress "fpga/build/legal_engine_core_k${STAGES}.config" "fpga/build/legal_engine_core_k${STAGES}.bit"
+stage=$(mktemp -d "$ROOT/fpga/build/package.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+name="legal_engine_core_k${STAGES}"
+ecppack --compress "fpga/build/$name.config" "$stage/$name.bit"
+python3 tools/check_release_binding.py --generated rtl_out --bitstream "$stage/$name.bit" --output "$stage/$name.binding.json"
+mv -- "$stage/$name.bit" "$stage/$name.binding.json" fpga/build/
 sha256sum "fpga/build/legal_engine_core_k${STAGES}.bit" | tee "fpga/build/legal_engine_core_k${STAGES}.bit.sha256"
 echo "=== [PASS] Lattice ECP5 P&R, STA & Bitstream Packaging Complete (K=${STAGES}) ==="
