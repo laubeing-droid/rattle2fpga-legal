@@ -488,15 +488,32 @@ pub ctd_duplicate_is_not_new :
   (seq last_day day : ℕ) → ctd_event_in_order seq last_day seq day ≡ false
 ctd_duplicate_is_not_new seq last_day day = grind
 
-abbrev pub ctd_admit : Bool → CtdEventKind → Bool → Bool
-ctd_admit active kind ordered = (active || ctd_event_creates_inactive kind) && ordered
+abbrev pub CTD_TERMINAL_SEQUENCE : ℕ
+CTD_TERMINAL_SEQUENCE = 4294967295
 
-pub ctd_inactive_requires_breach : (kind : CtdEventKind)
-  → ctd_admit false kind true ≡ ctd_event_creates_inactive kind
-ctd_inactive_requires_breach CtdBreachEvent = refl
-ctd_inactive_requires_breach CtdCureEvent = refl
-ctd_inactive_requires_breach CtdAuditEvent = refl
-ctd_inactive_requires_breach CtdCloseEvent = refl
+abbrev pub ctd_sequence_allowed : CtdEventKind → ℕ → Bool
+ctd_sequence_allowed CtdBreachEvent seq = ltb seq CTD_TERMINAL_SEQUENCE
+ctd_sequence_allowed CtdCureEvent seq = ltb seq CTD_TERMINAL_SEQUENCE
+ctd_sequence_allowed CtdAuditEvent seq = ltb seq CTD_TERMINAL_SEQUENCE
+ctd_sequence_allowed CtdCloseEvent seq = leb seq CTD_TERMINAL_SEQUENCE
+
+abbrev pub ctd_admit : Bool → CtdEventKind → Bool → ℕ → Bool
+ctd_admit active kind ordered seq =
+  ((active || ctd_event_creates_inactive kind) && ordered) && ctd_sequence_allowed kind seq
+
+pub ctd_inactive_requires_breach : (kind : CtdEventKind) (seq : ℕ)
+  → ctd_admit false kind true seq ≡ (ctd_event_creates_inactive kind && ctd_sequence_allowed kind seq)
+ctd_inactive_requires_breach CtdBreachEvent seq = refl
+ctd_inactive_requires_breach CtdCureEvent seq = refl
+ctd_inactive_requires_breach CtdAuditEvent seq = refl
+ctd_inactive_requires_breach CtdCloseEvent seq = refl
+
+pub ctd_live_can_close_at_terminal :
+  (last_seq last_day close_day : ℕ)
+  → last_seq < CTD_TERMINAL_SEQUENCE → last_day ≤ close_day
+  → ctd_admit true CtdCloseEvent (ctd_event_in_order last_seq last_day CTD_TERMINAL_SEQUENCE close_day)
+      CTD_TERMINAL_SEQUENCE ≡ true
+ctd_live_can_close_at_terminal last_seq last_day close_day sequence_available date_ok = grind
 
 -- ============================================================================
 -- T4: Pro-Rata Conservation (`allocate_base3` & Statutory `allocate_hamilton3`)
