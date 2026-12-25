@@ -42,11 +42,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install AnTT Rust Nightly Toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: nightly-2026-08-15
-
       - name: Cache Built AnTT Binary & Upstream Library
         id: antt-cache
         uses: actions/cache@v4
@@ -54,15 +49,24 @@ jobs:
           path: |
             ~/.local/bin/antt
             ~/vendor/rattle/antt/lib
-          key: antt-3237c1496bb7566637d2bacf51c67d8c984d4e56-ubuntu-24.04
+            ~/vendor/rattle/antt/third_party
+          key: antt-3237c1496bb7566637d2bacf51c67d8c984d4e56-ubuntu-24.04-v2
+
+      - name: Install AnTT Rust Nightly Toolchain (if cache miss)
+        if: steps.antt-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-08-15
 
       - name: Build AnTT from Locked Upstream Snapshot (if cache miss)
         if: steps.antt-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$HOME/vendor" "$HOME/.local/bin"
-          git clone https://github.com/anthropics/rattle.git "$HOME/vendor/rattle"
+          git clone --filter=blob:none --no-checkout https://github.com/anthropics/rattle.git "$HOME/vendor/rattle"
+          git -C "$HOME/vendor/rattle" sparse-checkout init --cone
+          git -C "$HOME/vendor/rattle" sparse-checkout set antt
           git -C "$HOME/vendor/rattle" checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
-          cargo build --release --manifest-path "$HOME/vendor/rattle/antt/Cargo.toml" -p antt
+          cargo build --release --config 'profile.release.lto="thin"' --config 'profile.release.codegen-units=4' --manifest-path "$HOME/vendor/rattle/antt/Cargo.toml" -p antt
           cp "$HOME/vendor/rattle/antt/target/release/antt" "$HOME/.local/bin/antt"
 
       - name: Run AnTT Full Verification (--no-cache)

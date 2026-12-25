@@ -16,6 +16,11 @@ if [ ! -d "$ANTT_LIB_SRC" ]; then
     exit 1
 fi
 
+if [ ! -f "$ANTT_LIB_SRC/src/Bool.antt" ]; then
+    echo "[FAIL] Broken AnTT stdlib symlinks under $ANTT_LIB_SRC (ensure sibling antt/third_party is present)."
+    exit 1
+fi
+
 ln -sfn "$ANTT_LIB_SRC" "$ROOT/specs_antt/.antt_lib"
 
 echo "=== Running AnTT Machine-Checked Verification (--no-cache) ==="
