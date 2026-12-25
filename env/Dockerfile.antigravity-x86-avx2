@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV RUSTUP_HOME=/opt/rustup
@@ -12,13 +12,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libfl-dev libreadline-dev tcl-dev graphviz xdot jq && \
     rm -rf /var/lib/apt/lists/*
 
-# Install version-matched SymbiYosys (yosys-0.33 tag matching Ubuntu 24.04 yosys 0.33)
-RUN git clone --depth=1 --branch yosys-0.33 https://github.com/YosysHQ/sby.git /tmp/sby && \
-    make -C /tmp/sby PREFIX=/usr/local install && \
-    rm -rf /tmp/sby
-
-# Install Rust bootstrap toolchain required by AnTT, Rattle & mir2hdl
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+COPY VENDOR_SNAPSHOT.lock env/install_pinned_tool.sh /tmp/pinned-tools/
+RUN bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock sby /usr/local && \
+    bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock rustup
 
 WORKDIR /workspace
 COPY . /workspace/rattle2fpga-legal

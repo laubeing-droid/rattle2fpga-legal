@@ -6,18 +6,24 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   static-gates-and-rust:
     name: Static Guardrails, Reference Kernel, mir2hdl v0.4.0 & Fuzzer
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Run CI Static Guardrails (Zero-extern, Parser P-01~P-03, No Escape Hatches)
         run: python3 tools/ci_gates.py
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install locked Rust toolchain
+        run: |
+          source VENDOR_SNAPSHOT.lock
+          rustup toolchain install "$RUST_STABLE_TOOLCHAIN" --profile minimal
+          rustup override set "$RUST_STABLE_TOOLCHAIN"
 
       - name: Test x86-64 Golden Reference & Host Requires-Guard
         run: cargo test --release --manifest-path crates/legal_ref_x86/Cargo.toml
@@ -40,33 +46,20 @@ jobs:
     name: Real AnTT Machine-Checked Proofs (--no-cache, 200/200)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Cache Built AnTT Binary & Upstream Library
-        id: antt-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/bin/antt
-            ~/vendor/rattle/antt/lib
-            ~/vendor/rattle/antt/third_party
-          key: antt-3237c1496bb7566637d2bacf51c67d8c984d4e56-ubuntu-24.04-v2
-
-      - name: Install AnTT Rust Nightly Toolchain (if cache miss)
-        if: steps.antt-cache.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: nightly-2026-08-15
-
-      - name: Build AnTT from Locked Upstream Snapshot (if cache miss)
-        if: steps.antt-cache.outputs.cache-hit != 'true'
+      - name: Build AnTT from locked upstream snapshot
         run: |
+          source VENDOR_SNAPSHOT.lock
+          rustup toolchain install "$ANTT_RUST_TOOLCHAIN" --profile minimal
+          rustup override set "$ANTT_RUST_TOOLCHAIN"
           mkdir -p "$HOME/vendor" "$HOME/.local/bin"
-          git clone --filter=blob:none --no-checkout https://github.com/anthropics/rattle.git "$HOME/vendor/rattle"
+          git init -q "$HOME/vendor/rattle"
           git -C "$HOME/vendor/rattle" sparse-checkout init --cone
           git -C "$HOME/vendor/rattle" sparse-checkout set antt
-          git -C "$HOME/vendor/rattle" checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
-          cargo build --release --config 'profile.release.lto="thin"' --config 'profile.release.codegen-units=4' --manifest-path "$HOME/vendor/rattle/antt/Cargo.toml" -p antt
+          git -C "$HOME/vendor/rattle" fetch --depth=1 "$UPSTREAM_REPO" "$UPSTREAM_COMMIT_SHA"
+          git -C "$HOME/vendor/rattle" checkout --detach FETCH_HEAD
+          cargo build --locked --release --config 'profile.release.lto="thin"' --config 'profile.release.codegen-units=4' --manifest-path "$HOME/vendor/rattle/antt/Cargo.toml" -p antt
           cp "$HOME/vendor/rattle/antt/target/release/antt" "$HOME/.local/bin/antt"
 
       - name: Run AnTT Full Verification (--no-cache)
@@ -76,7 +69,7 @@ jobs:
     name: Pilot & P0-P4 RTL Lint, LEC, Mutation Kill, 7-Core Parity & 5-Task SBY
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Open-Source EDA Toolchain (Verilator, Yosys, Z3, ECP5)
         run: |
@@ -85,12 +78,14 @@ jobs:
 
       - name: Install SymbiYosys (sby yosys-0.33)
         run: |
-          git clone --depth 1 --branch yosys-0.33 https://github.com/YosysHQ/sby.git /tmp/sby
-          make -C /tmp/sby PREFIX="$HOME/.local" install
+          bash env/install_pinned_tool.sh VENDOR_SNAPSHOT.lock sby "$HOME/.local"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install locked Rust toolchain
+        run: |
+          source VENDOR_SNAPSHOT.lock
+          rustup toolchain install "$RUST_STABLE_TOOLCHAIN" --profile minimal
+          rustup override set "$RUST_STABLE_TOOLCHAIN"
 
       - name: Emit Pilot RTL (K=2) & P0-P4 DAG+TMR RTL via mir2hdl
         run: |
