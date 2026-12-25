@@ -25,11 +25,11 @@
 1. **大额破产与清算会“算爆”吗？**  
    在破产费用与债务门槛判定中，如果把两笔超大金额直接做 64 位无符号整数相加，一旦超出上限发生回卷，巨额数额就会瞬间变成一个很小的数，从而被误判为“未达法定门槛”。本项目在 [`rtl/petition2_core.sv`](rtl/petition2_core.sv) 中强制改写为**无溢出减法判定**，并由 [`FullStackProofs.antt`](specs_antt/src/FullStackProofs.antt) 从数学上证明其在全值域内绝不回卷。
 2. **三人按比例分摊多出来的“1 分钱尾差”归谁？**  
-   传统程序在按比例分配财产或清算款时，常常各自四舍五入或把尾差静默吞掉，导致“分出去的钱加起来不等于总池子”。本项目在 [`rtl/pro_rata3_hamilton_core.sv`](rtl/pro_rata3_hamilton_core.sv) 中默认严格守恒输出三元组（各份份额、未分配尘埃与盈余），仅在存在法定明文授权开关时，才启用并行的最大余数法（Hamilton）完成尾差分配。
+   传统程序在按比例分配财产或清算款时，常常各自四舍五入或把尾差静默吞掉，导致“分出去的钱加起来不等于总池子”。本项目在 [`rtl/pro_rata3_hamilton_core.sv`](rtl/pro_rata3_hamilton_core.sv) 中默认严格守恒输出三元组（各份份额、未分配尘埃与盈余），由受信任的分流器将获得法定授权的案件送入专用硬件实例，再启用并行的最大余数法（Hamilton）完成尾差分配。
 3. **行为时与裁判时法律不同，且关键事实“真伪不明”怎么办？**  
    新旧法交替适用与举证责任倒置极易在多层 `if-else` 中漏判分支。本项目在 [`rtl/burden_bitemporal_core.sv`](rtl/burden_bitemporal_core.sv) 中将双时间轴“从旧兼从轻”（*Lex Mitior*）与阶段化举证责任推定固化为硬件查找与判定逻辑，确保规则变更单调受控、关键事实存疑时严格按法定举证规则裁断。
 4. **输入越界、法条冲突，或芯片遭遇偶发翻转时，机器会“静默放行”吗？**  
-   普通系统里“默认为 0”往往被当成“允许/通过”。本项目在 [`rtl/dag_verdict_core.sv`](rtl/dag_verdict_core.sv) 与 [`rtl/rob_ab_tmr_top.sv`](rtl/rob_ab_tmr_top.sv) 中将 `0` 永久保留为无效/未决状态，在芯片入口用全宽比较器显式拦截越界脏输入，并通过三模冗余（TMR）表决机制自动掩蔽单粒子翻转（SEU）；配套硬件核还涵盖防环形死循环的有界 4×4 股权穿透核（[`rtl/ownership_penetration4_core.sv`](rtl/ownership_penetration4_core.sv)）与保留历史违约印记不可抹除的状态机（[`rtl/ctd_slot_fsm.sv`](rtl/ctd_slot_fsm.sv)）。
+   普通系统里“默认为 0”往往被当成“允许/通过”。本项目在 [`rtl/dag_verdict_core.sv`](rtl/dag_verdict_core.sv) 与 [`rtl/rob_ab_tmr_top.sv`](rtl/rob_ab_tmr_top.sv) 中将 `0` 永久保留为无效/未决状态，在芯片入口用全宽比较器显式拦截越界脏输入，并在 ROB 顶层以三条独立裁决管线掩蔽单路故障；配套硬件核还涵盖防环形死循环的有界 4×4 股权穿透核（[`rtl/ownership_penetration4_core.sv`](rtl/ownership_penetration4_core.sv)）与保留历史违约印记不可抹除的状态机（[`rtl/ctd_slot_fsm.sv`](rtl/ctd_slot_fsm.sv)）。
 
 > **法学边界声明**：本项目仅面向成文法与合规规范中**具有明确构成要件、数值门槛、法定顺位、期间计算与程序条件**的确定性规则。凡“情节严重”“合理期限”“显失公平”等需要法官结合个案情理衡平裁量的开放条款，一律保留给人类裁判者，**机器绝不越界替法官判案**。
 
@@ -73,10 +73,10 @@
 | **编译器与参考核单测** | `mir2hdl` v0.4.0 + `crates/legal_ref_x86` | **PASS（9/9 + 3/3）** | 零外部依赖、`RUSTFLAGS="-D warnings"` 零警告；`--mode dag --tmr` 节省 72 bit 通路位宽并零警告通过 Verilator/Yosys |
 | **9 核 RTL Lint 与零锁存器** | `verilator --lint-only -Wall` + `yosys check -assert` | **PASS（9/9 文件，0 警告）** | 全套 `rtl/*.sv` 正常模式与 `-DFORMAL` 零警告、0 Latch、0 Yosys 检查问题 |
 | **P0–P4 7 核周期级对账** | `sim/tb_fullstack_parity.sv`（Verilator） | **PASS（7/7 核心全过）** | 覆盖 `petition2`、`dag_verdict`、`burden_bitemporal`、`pro_rata3_hamilton`、`ctd_slot_fsm`、`ownership_penetration4`、`rob_ab_tmr_top` |
-| **SymbiYosys 5 任务形式化证明** | `sim/equiv_check.sby`（`smtbmc z3` + `abc pdr`） | **PASS（5/5 任务，rc=0）** | `ct_noninterference` 无界 k-归纳、`tmr_seu` 无界 IC3/PDR（290 FF / 874 子句不变量）、`cover` 7/7 可达探针、`prove` 全 Miter+CT、`bmc` 统一 8 拍 |
+| **SymbiYosys 5 任务形式化证明** | `sim/equiv_check.sby`（`smtbmc z3` + `abc pdr`） | **PASS（5/5 任务，rc=0）** | `ct_noninterference` 无界 k-归纳、`tmr_seu` 无界 IC3/PDR（单路输出任意错误）、`cover` 7/7 可达探针、`prove` 全 Miter+CT、`bmc` 统一 8 拍 |
 | **门级 LEC 与 RTL 变异击杀** | `tools/run_gate_lec.sh` + `tools/mutation_test.py` | **PASS（265/265 + 20/20）** | Yosys 门级 `$equiv` 100% 逻辑等价；20 处 RTL 故障变异测试 100% 击杀 |
 | **差分模糊轰炸与 VCD 反译** | `tools/differential_rule_fuzzer.py` + `tools/vcd_to_legal_case.py` | **PASS（125,000 帧 0 偏差）** | 5 大模块各 25,000 帧极端边界对账；实测从 SBY 真实 `.vcd` 波形反译输出《法学案例审查报告》 |
-| **Lattice ECP5 真实布局布线 STA** | `yosys synth_ecp5` + `nextpnr-ecp5 --85k` | **全线 > 125 MHz PASS** | `dag_verdict_core`：**227.12 MHz**（354 LUT4 / 227 CCU2C / 65 FF / 9 MULT18X18D）；`rob_ab_tmr_top`：**154.13 MHz**（330 LUT4 / 124 CCU2C / 60 FF / 0 DSP）；试点单核 `K=3`：**152.14 MHz**（339 LUT4 / 356 FF / 0 DSP） |
+| **Lattice ECP5 真实布局布线 STA** | `yosys synth_ecp5` + `nextpnr-ecp5 --85k` | **历史布线数据** | `dag_verdict_core`：**227.12 MHz**（354 LUT4 / 227 CCU2C / 65 FF / 9 MULT18X18D）；`rob_ab_tmr_top`：**154.13 MHz**（330 LUT4 / 124 CCU2C / 60 FF / 0 DSP）；试点单核 `K=3`：**152.14 MHz**（339 LUT4 / 356 FF / 0 DSP） |
 
 <details>
 <summary><b>展开查看：四条核心硬件工程铁律与 P0–P4 全栈原语明细</b></summary>
@@ -84,8 +84,8 @@
 - **四条核心工程铁律（Phase 0 – Phase 4 全栈基线）**：
   1. **零模态隔离**：`3'd0` 永远保留为 `MOD_NONE`（无效/未决），绝不把默认零值、规则冲突或越界坏输入静默坍缩为 `MOD_PERMITTED`（`3'd1`）。
   2. **物理边界显式拒收（`InputGuard`）+ 内部契约窄化**：芯片入口先用全宽 64 位硬件比较器拦截越界脏输入（显式置位 `STATUS_INPUT_REJECTED`），再在守卫后方安全窄化内部数据通路（金额 `64 -> 44 bit`，天数 `64 -> 12 bit`，合计节省 72 位内部通路位宽）。
-  3. **证书绑定式降级与双模式分摊守恒**：常数除法必须命中 `mir2hdl/src/cert.rs` 数学不等式核验白名单与 `MirLoweringLemmas.antt` 机器定理；三方比例分摊默认输出严格守恒三元组 `(payouts, dust, surplus)`，仅在法定明文授权（`hamilton_authorized == 1`）时启用并行稳定余数排序网络分配最大余数。
-  4. **异构宽算术参考 Miter 与防侧信道/抗辐射形式化证明**：等价验证锚定未优化宽算术黄金参考核 `rtl/golden_miter_ref.sv`；安全验证通过双副本自合成（2-Copy Self-Composition）无界证明控制流握手拍数与机密金额零耦合（Constant-Time Non-Interference），并通过无界 IC3/PDR 证明三模冗余（TMR）单粒子翻转（SEU）100% 自动掩蔽自愈。
+  3. **证书绑定式降级与双模式分摊守恒**：常数除法必须命中 `mir2hdl/src/cert.rs` 数学不等式核验白名单与 `MirLoweringLemmas.antt` 机器定理；三方比例分摊默认输出严格守恒三元组 `(payouts, dust, surplus)`，仅在授权实例（构建参数 `HAMILTON_AUTHORIZED=1`）启用并行稳定余数排序网络分配最大余数。
+  4. **异构宽算术参考 Miter 与防侧信道/抗辐射形式化证明**：等价验证锚定未优化宽算术黄金参考核 `rtl/golden_miter_ref.sv`；安全验证通过双副本自合成（2-Copy Self-Composition）无界证明控制流握手拍数与机密金额零耦合（Constant-Time Non-Interference），并用无界 IC3/PDR 检查 ROB 三路表决掩蔽单路输出故障。
 
 - **Phase 0 – Phase 4 全栈法学硬件原语**：
   - **P0 最小闭环基线**：破产费用无溢出减法判定（`petition2_core`，彻底消除 `u64` 加法回卷陷阱）、静态优先 DAG 掩码裁决与 `/20` 96 位乘移位强度削弱（`dag_verdict_core`）、2-bit 证据格与 5-bit `YorumOzeti5` 按位 OR 解释摘要同态通道。
@@ -95,6 +95,13 @@
   - **P4 复杂金融清算与高可靠微架构**：法定授权并行最大余数网络、霍菲尔德对偶静态对合校验、零堆分配 4×4 有界 3 跳股权穿透与一致行动人合并核（`ownership_penetration4_core`）、快慢双通道 4 槽 ROB 保序提交 + 纪元单拍原子 A/B 热切换 + TMR 自愈顶层（`rob_ab_tmr_top`）。
 
 </details>
+
+#### 硬件和宿主机的信任入口
+
+- 试点 AXI-Lite 通过 `register_field_map.json` 公布五位地址映射。偏移 0 的版本值为 1 时表示冻结规约，0 表示试验规约。其余配置寄存器回报流水级数和实际政策常量。覆盖政策需显式传入 `--experimental-policy`。读取值仅用于诊断。宿主机以当前请求的 x86 参考计算作裁决，并把 FPGA 回包记录为数值一致、偏差、故障或未返回。
+- 股权穿透的 500 bps 门槛固定于规约。普通分摊实例保留尾差。启用 Hamilton 的专用实例只接由受信任分流器核实授权的案件。
+- CTD 的 `ingress_*` 由受信任网关逐帧绑定。网关核验主体、槽号、义务 UID 和事件权限后置位 `ingress_event_authorized`。每个主体域使用独立槽区和配额，默认每区可容纳 30 项活动义务。部署时应将入口元数据接到网关控制面。
+- ROB 和可选 DAG TMR 的三条管线各自计算并登记结果，表决边界比较完整的握手与载荷。模型覆盖任一路内部故障产生的差异。受信任的公共输入、时钟、复位及表决器属于共同边界。历史物理布线频率对应当时的实现。
 
 <details>
 <summary><b>展开查看：端到端数学示例——如何用机器证明消灭 64 位硬件除法器（`/ 20` 与 `/ 100` 乘移位证书）</b></summary>

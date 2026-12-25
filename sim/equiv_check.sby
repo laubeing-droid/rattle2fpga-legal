@@ -37,7 +37,7 @@ cover: smtbmc --unroll --nopresat z3
 read -formal legal_pkg.sv
 bmc: read -formal petition2_core.sv
 bmc: read -formal dag_verdict_core.sv
-bmc: read -formal rob_ab_tmr_top.sv
+bmc: read_verilog -sv -formal -noautowire rob_ab_tmr_top.sv
 bmc: read -formal golden_miter_ref.sv
 bmc: read -formal miter_full_top.sv
 
@@ -50,12 +50,12 @@ ct_noninterference: read -formal dag_verdict_core.sv
 ct_noninterference: read -formal -DMODE_CT_ONLY miter_full_top.sv
 
 tmr_seu: read -formal dag_verdict_core.sv
-tmr_seu: read -formal rob_ab_tmr_top.sv
+tmr_seu: read_verilog -sv -formal -noautowire rob_ab_tmr_top.sv
 tmr_seu: read -formal -DMODE_TMR_ONLY miter_full_top.sv
 
 cover: read -formal petition2_core.sv
 cover: read -formal dag_verdict_core.sv
-cover: read -formal rob_ab_tmr_top.sv
+cover: read_verilog -sv -formal -noautowire rob_ab_tmr_top.sv
 cover: read -formal golden_miter_ref.sv
 cover: read -formal miter_full_top.sv
 

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: LicenseRef-MITNC-1.1
 """Module V2: Counterexample VCD Waveform -> Human-Readable Legal Case Brief Lifter."""
 
+from collections.abc import Iterable
+from io import StringIO
 import re
 import sys
 from pathlib import Path
@@ -30,6 +32,21 @@ EV_MAP = {
     2: "反驳(FalseOnly)",
     3: "证据冲突(Both)",
 }
+
+_INPUT_SIGNALS = frozenset((
+    "s_amount_cents", "s_amt_a", "s_delay_days", "s_delay_a",
+    "s_ev_jurisdiction", "s_ev_j_a", "s_ev_exemption", "s_ev_e_a",
+))
+_STATUS_SIGNALS = ["m_status", "dag_st_a", "dag_st"]
+_BRIEF_SIGNALS = _INPUT_SIGNALS.union(
+    _STATUS_SIGNALS,
+    ("dag_amt", "dag_delay", "dag_ev_j", "dag_ev_e",
+     "m_modality", "dag_mod_a", "dag_mod", "m_clause_id", "dag_cid_a", "dag_cid",
+     "m_surcharge_cents", "dag_sur_a", "dag_sur", "m_summary5", "dag_sum_a", "dag_sum"),
+)
+_MAX_LINE_LENGTH = 64 * 1024
+_MAX_DECLARATIONS = 65_536
+_MAX_BRIEF_DECLARATIONS = 1_024
 
 _PREFERRED_SCOPES = (
     "miter_full_top.u_dag_a.",
@@ -62,47 +79,77 @@ def _lookup(vals: dict[str, int], candidates: list[str], default: int = 0) -> in
     return default
 
 
-def parse_last_vcd_frame(vcd_text: str) -> dict[str, int]:
-    """Parse a VCD waveform (flat or hierarchical) and extract the active verdict frame."""
+def parse_last_vcd_frame(vcd_lines: Iterable[str] | str) -> dict[str, int]:
+    """Extract the last active verdict with its preceding input values."""
     scope_stack: list[str] = []
     id_to_names: dict[str, list[str]] = {}
+    input_names: set[str] = set()
     current: dict[str, int] = {}
-    frames: list[tuple[int | None, dict[str, int]]] = []
+    previous_inputs: dict[str, int] = {}
+    last_frame: dict[str, int] = {}
+    last_active: dict[str, int] = {}
     cur_time: int | None = None
-    seen_values = False
+    declarations = 0
+    brief_declarations = 0
 
     def flush_frame() -> None:
-        if seen_values:
-            frames.append((cur_time, dict(current)))
+        nonlocal last_frame, last_active, previous_inputs
+        if not current:
+            return
+        last_frame = current | previous_inputs
+        if cur_time is not None:
+            last_frame["__vcd_timestamp__"] = cur_time
+        if _lookup(current, _STATUS_SIGNALS):
+            last_active = last_frame
+        previous_inputs = {name: current[name] for name in input_names if name in current}
 
-    for raw_line in vcd_text.splitlines():
+    if isinstance(vcd_lines, str):
+        vcd_lines = StringIO(vcd_lines)
+    for raw_line in vcd_lines:
+        if len(raw_line) > _MAX_LINE_LENGTH:
+            raise ValueError("VCD line exceeds 64 KiB")
         line = raw_line.strip()
         if not line:
             continue
 
         m_scope = re.match(r"^\$scope\s+\S+\s+(\S+)\s+\$end", line)
         if m_scope:
-            scope_stack.append(m_scope.group(1))
+            scope_name = m_scope.group(1)
+            if len(scope_stack) >= 64 or len(scope_name) > 128:
+                raise ValueError("VCD scope limit exceeded")
+            scope_stack.append(scope_name)
             continue
         if line.startswith("$upscope"):
             if scope_stack:
                 scope_stack.pop()
             continue
 
-        m_var = re.match(r"^\$var\s+\S+\s+\d+\s+(\S+)\s+(\S+)", line)
+        m_var = re.match(r"^\$var\s+\S+\s+([0-9]+)\s+(\S+)\s+(\S+)", line)
         if m_var:
-            sym, name = m_var.group(1), m_var.group(2)
+            declarations += 1
+            if declarations > _MAX_DECLARATIONS:
+                raise ValueError("VCD declaration limit exceeded")
+            width, sym, name = m_var.groups()
             clean_name = name.split("[", 1)[0]
+            if clean_name not in _BRIEF_SIGNALS:
+                continue
+            brief_declarations += 1
+            if brief_declarations > _MAX_BRIEF_DECLARATIONS or len(sym) > 128:
+                raise ValueError("VCD brief signal declaration limit exceeded")
+            if len(width) > 2 or not 1 <= int(width) <= 64:
+                raise ValueError(f"Unsupported VCD width for {clean_name}")
             names = id_to_names.setdefault(sym, [])
-            if scope_stack:
-                full_name = ".".join(scope_stack + [clean_name])
-                if full_name not in names:
-                    names.append(full_name)
-            if clean_name not in names:
-                names.append(clean_name)
+            aliases = [".".join(scope_stack + [clean_name]), clean_name] if scope_stack else [clean_name]
+            for alias in aliases:
+                if alias not in names:
+                    names.append(alias)
+            if clean_name in _INPUT_SIGNALS:
+                input_names.update(aliases)
             continue
 
         if line.startswith("#") and line[1:].isdigit():
+            if len(line) > 21:
+                raise ValueError("VCD timestamp exceeds 20 digits")
             flush_frame()
             cur_time = int(line[1:])
             continue
@@ -113,45 +160,20 @@ def parse_last_vcd_frame(vcd_text: str) -> dict[str, int]:
         if line.startswith(("b", "B")):
             parts = line[1:].split()
             if len(parts) == 2 and parts[1] in id_to_names:
+                if len(parts[0]) > 64:
+                    raise ValueError("VCD brief signal value exceeds 64 bits")
                 raw_bits = parts[0].lower().replace("x", "0").replace("z", "0")
                 if raw_bits and all(c in "01" for c in raw_bits):
                     val = int(raw_bits, 2)
                     for nm in id_to_names[parts[1]]:
                         current[nm] = val
-                    seen_values = True
         elif len(line) >= 2 and line[0] in "01xXzZ" and line[1:] in id_to_names:
             val = 1 if line[0] == "1" else 0
             for nm in id_to_names[line[1:]]:
                 current[nm] = val
-            seen_values = True
 
     flush_frame()
-    if not frames:
-        return {}
-
-    # Pick the last frame where the verdict output is active (non-zero status),
-    # pairing registered outputs with the immediately preceding input cycle when present.
-    chosen_idx = len(frames) - 1
-    for i in range(len(frames) - 1, -1, -1):
-        st = _lookup(frames[i][1], ["m_status", "dag_st_a", "dag_st"])
-        if st != 0:
-            chosen_idx = i
-            break
-
-    ts, chosen = frames[chosen_idx]
-    merged = dict(chosen)
-    if chosen_idx > 0 and len(frames) > 1:
-        # In 1-cycle registered pipelines (like sby traces), inputs driving step t were sampled at step t-1.
-        prev = frames[chosen_idx - 1][1]
-        for sig in ("s_amount_cents", "s_amt_a", "s_delay_days", "s_delay_a",
-                    "s_ev_jurisdiction", "s_ev_j_a", "s_ev_exemption", "s_ev_e_a"):
-            for k, v in prev.items():
-                if k == sig or k.endswith("." + sig):
-                    merged[k] = v
-
-    if ts is not None:
-        merged["__vcd_timestamp__"] = ts
-    return merged
+    return last_active or last_frame
 
 
 def render_legal_brief(vals: dict[str, int]) -> str:
@@ -182,17 +204,23 @@ def render_legal_brief(vals: dict[str, int]) -> str:
     return f"""# 形式化验证反例 / 波形还原《法学案例审查报告》
 
 {ts_line}- **管辖权证据态**：`{EV_MAP.get(ev_j, str(ev_j))}` | **但书豁免证据态**：`{EV_MAP.get(ev_e, str(ev_e))}`
-- **标的金额**：`{amt / 100:,.2f} 元` (`{amt}` 分) | **履行逾期天数**：`{delay} 天`
+- **标的金额**：`{amt // 100:,}.{amt % 100:02d} 元` (`{amt}` 分) | **履行逾期天数**：`{delay} 天`
 - **硬件裁决状态**：`{STATUS_MAP.get(status, str(status))}`
 - **道义模态结论**：`{MOD_MAP.get(mod, str(mod))}`（援引条款号：`Clause #{clause}`）
-- **核定附加金**：`{surcharge / 100:,.2f} 元` (`{surcharge}` 分)
+- **核定附加金**：`{surcharge // 100:,}.{surcharge % 100:02d} 元` (`{surcharge}` 分)
 - **5位 YorumOzeti5 解释摘要** (`0b{sum5:05b}`)：{", ".join(flags) if flags else "无"}
 """
 
 
 def main(argv: list[str]) -> int:
     if len(argv) > 1:
-        data = parse_last_vcd_frame(Path(argv[1]).read_text(encoding="utf-8"))
+        try:
+            with Path(argv[1]).open(encoding="utf-8") as wave:
+                lines = iter(lambda: wave.readline(_MAX_LINE_LENGTH + 1), "")
+                data = parse_last_vcd_frame(lines)
+        except (OSError, ValueError) as exc:
+            print(f"Unable to read VCD ({exc})", file=sys.stderr)
+            return 2
     else:
         # Built-in self-test synthetic VCD snapshot
         sample_vcd = """
@@ -205,18 +233,25 @@ def main(argv: list[str]) -> int:
         $var wire 16 ' m_clause_id $end
         $var wire 64 ( m_surcharge_cents $end
         $var wire 5 ) m_summary5 $end
+        #5
+        b1011111010111100001000000 #
         #10
         b01 !
         b10 "
-        b1011111010111100001000000 #
+        b1 #
         b1111 $
         b001 %
         b010 &
         b11001100 '
         b100110001001011010000 (
         b00011 )
+        #15
+        b000 %
         """
-        data = parse_last_vcd_frame(sample_vcd)
+        data = parse_last_vcd_frame(StringIO(sample_vcd))
+        assert data["__vcd_timestamp__"] == 10
+        assert data["s_amount_cents"] == 25_000_000
+        assert data["m_status"] == 1
     print(render_legal_brief(data))
     return 0
 

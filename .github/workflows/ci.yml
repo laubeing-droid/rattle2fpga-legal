@@ -39,9 +39,9 @@ jobs:
       - name: Check regenerated full-stack RTL
         run: |
           cargo run --locked --release --manifest-path mir2hdl/Cargo.toml -- --mode fullstack --out-dir rtl_out/fullstack
-          diff -u rtl/dag_verdict_core.sv rtl_out/fullstack/dag_verdict_core.sv
-          diff -u rtl/golden_miter_ref.sv rtl_out/fullstack/golden_miter_ref.sv
-          diff -u rtl/ctd_slot_fsm.sv rtl_out/fullstack/ctd_slot_fsm.sv
+          for source in dag_verdict_core golden_miter_ref ctd_slot_fsm ownership_penetration4_core pro_rata3_hamilton_core rob_ab_tmr_top; do
+            diff -u "rtl/$source.sv" "rtl_out/fullstack/$source.sv"
+          done
 
       - name: Run P0-P4 Differential Rule Fuzzer (125,000 Frames)
         run: python3 tools/differential_rule_fuzzer.py
@@ -117,14 +117,14 @@ jobs:
       - name: Yosys Zero-Latch Check & Pilot Gate-Level LEC (Step 066)
         run: |
           yosys -q -p "read_verilog -sv rtl_out/legal_engine_core.sv; prep -top legal_engine_core; check -assert"
-          yosys -q -p "read_verilog -sv rtl_out/dag_tmr/legal_pkg.sv rtl_out/dag_tmr/dag_verdict_gen.sv; prep -top dag_verdict_gen; check -assert"
+          yosys -q -p "read_verilog -sv rtl_out/dag_tmr/legal_pkg.sv rtl_out/dag_tmr/dag_verdict_gen.sv; synth -top dag_verdict_gen -flatten -noabc; select -assert-count 3 t:dag_verdict_gen_lane; check -assert"
           yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/petition2_core.sv; prep -top petition2_core; check -assert"
           yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/dag_verdict_core.sv; prep -top dag_verdict_core; check -assert"
           yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/burden_bitemporal_core.sv; prep -top burden_bitemporal_core; check -assert"
           yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/pro_rata3_hamilton_core.sv; prep -top pro_rata3_hamilton_core; check -assert"
           yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/ctd_slot_fsm.sv; prep -top ctd_slot_fsm; check -assert"
           yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/ownership_penetration4_core.sv; prep -top ownership_penetration4_core; check -assert"
-          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/dag_verdict_core.sv rtl/rob_ab_tmr_top.sv; prep -top rob_ab_tmr_top; check -assert"
+          yosys -q -p "read_verilog -sv rtl/legal_pkg.sv rtl/dag_verdict_core.sv rtl/rob_ab_tmr_top.sv; synth -top rob_ab_tmr_top -flatten -noabc; select -assert-count 3 t:rob_ab_lane; check -assert"
           bash tools/run_gate_lec.sh
 
       - name: Formal RTL Mutation Testing (Step 068 — 20/20 Kill Gate)

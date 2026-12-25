@@ -6,7 +6,7 @@
 //! - Phase 1: Full-width physical `InputGuard` + interior contract narrowing (`narrowing`)
 //! - Phase 2: Cross-clause CSE comparator deduplication (`cse_tmr`)
 //! - Phase 2: Static Priority DAG cycle detection + One-Hot MUX + `$onehot0` SVA (`dag_resolver`)
-//! - Phase 4: Triple Modular Redundancy (`--fault-tolerant=tmr`) majority voter (`cse_tmr`)
+//! - Phase 4: Triple Modular Redundancy (`--fault-tolerant=tmr`) independent verdict lanes
 //! - Legacy pilot multi-stage pipeline emitter (`ir::legacy`, `passes`, `codegen`)
 
 pub mod cert;
@@ -20,7 +20,7 @@ pub mod passes;
 pub use cert::{lookup_verified_div_cert, verify_div_const_cert, CertError, DivConstCert};
 pub use codegen::{generate_all_artifacts, GeneratedArtifacts};
 pub use cse_tmr::{
-    emit_tmr_register_block_sv, extract_shared_comparators_cse, CseExtractionPlan,
+    extract_shared_comparators_cse, CseExtractionPlan,
 };
 pub use dag_resolver::{
     emit_legal_pkg_sv, emit_static_dag_sv, validate_static_priority_dag, DagError,
@@ -50,7 +50,7 @@ pub fn emit_legal_engine_sv(spec: &MirModuleSpec) -> Result<String, LoweringErro
 mod tests {
     use super::*;
     use crate::cert::{lookup_verified_div_cert, verify_div_const_cert, CertError, DivConstCert};
-    use crate::cse_tmr::{emit_tmr_register_block_sv, extract_shared_comparators_cse};
+    use crate::cse_tmr::extract_shared_comparators_cse;
     use crate::dag_resolver::{emit_static_dag_sv, validate_static_priority_dag, DagError};
     use crate::ir::{
         canonical_dag_verdict_ir, CmpOp, CodegenOptions, InputPort, MirExpr, ModalityCode,
@@ -148,12 +148,6 @@ mod tests {
         };
         let cse = extract_shared_comparators_cse(&[r_a, r_b]);
         assert_eq!(cse.shared_predicates.len(), 1);
-
-        // 5. Phase 4 TMR synthesizer emits dont_touch replicas + majority voter + SEU detector
-        let tmr_sv = emit_tmr_register_block_sv("m_modality", 3, "3'd0", "comb_modality");
-        assert!(tmr_sv.contains("dont_touch = \"true\""));
-        assert!(tmr_sv.contains("m_modality_seu_detected"));
-        assert!(tmr_sv.contains("(m_modality_tmr0 & m_modality_tmr1)"));
     }
 
     #[test]
@@ -442,8 +436,8 @@ mod tests {
         .expect("canonical DAG with TMR must emit cleanly");
 
         assert!(sv_tmr.contains("dont_touch = \"true\""));
-        assert!(sv_tmr.contains("m_modality_voted_tmr0"));
-        assert!(sv_tmr.contains("m_modality_voted_seu_detected"));
+        assert!(sv_tmr.contains("dag_verdict_gen_lane u_lane"));
+        assert!(sv_tmr.contains("lane_result[0] == lane_result[1]"));
         assert!(sv_tmr.contains("m_tmr_seu_fault"));
         assert_eq!(minimal_unsigned_bits(0), 1);
         assert_eq!(minimal_unsigned_bits(3650), 12);

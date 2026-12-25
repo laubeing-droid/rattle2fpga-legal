@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
-//! Phase 2 Common Subexpression Elimination (CSE) for shared statutory comparators
-//! & Phase 4 Triple Modular Redundancy (`--fault-tolerant=tmr`) Majority-Voter Synthesis Pass.
+//! Phase 2 Common Subexpression Elimination (CSE) for shared statutory comparators.
 
 use crate::ir::{MirExpr, PriorityRuleIr};
 use std::collections::HashMap;
@@ -90,39 +89,4 @@ fn collect_in_order(
         }
         MirExpr::Port(_) | MirExpr::Const { .. } => {}
     }
-}
-
-/// Emits latch-free Triple Modular Redundancy (TMR) registers with `(* dont_touch = "true" *)`
-/// synthesis preservation attributes and bitwise majority voter + SEU fault telemetry flag.
-pub fn emit_tmr_register_block_sv(
-    sig_name: &str,
-    width: u32,
-    reset_literal: &str,
-    next_expr: &str,
-) -> String {
-    let range = if width <= 1 {
-        "".to_string()
-    } else {
-        format!("[{}:0] ", width - 1)
-    };
-    format!(
-        r#"  (* dont_touch = "true" *) logic {range}{sig}_tmr0, {sig}_tmr1, {sig}_tmr2;
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      {sig}_tmr0 <= {rst};
-      {sig}_tmr1 <= {rst};
-      {sig}_tmr2 <= {rst};
-    end else if (s_ready && s_valid) begin
-      {sig}_tmr0 <= {nxt};
-      {sig}_tmr1 <= {nxt};
-      {sig}_tmr2 <= {nxt};
-    end
-  end
-  assign {sig} = ({sig}_tmr0 & {sig}_tmr1) | ({sig}_tmr1 & {sig}_tmr2) | ({sig}_tmr0 & {sig}_tmr2);
-  wire {sig}_seu_detected = ({sig}_tmr0 != {sig}_tmr1) || ({sig}_tmr1 != {sig}_tmr2);"#,
-        range = range,
-        sig = sig_name,
-        rst = reset_literal,
-        nxt = next_expr
-    )
 }
