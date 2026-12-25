@@ -22,8 +22,10 @@ module miter_full_top (
   input wire        s_valid,
   input wire        m_ready,
   input wire        s_is_complex_audit,
-  input wire [63:0] current_epoch_sec,
-  input wire [63:0] cutover_epoch_sec,
+  input wire        policy_cutover_valid,
+  input wire [63:0] policy_cutover_epoch_sec,
+  input wire        trusted_epoch_valid,
+  input wire [63:0] trusted_epoch_sec,
 
   // Secret input bundle A
   input wire [63:0] s_assets_a,
@@ -250,8 +252,10 @@ module miter_full_top (
   rob_ab_tmr_top u_rob_clean (
     .clk                   (clk),
     .rst_n                 (rst_n),
-    .current_epoch_sec     (current_epoch_sec),
-    .cutover_epoch_sec     (cutover_epoch_sec),
+    .policy_cutover_valid  (policy_cutover_valid),
+    .policy_cutover_epoch_sec (policy_cutover_epoch_sec),
+    .trusted_epoch_valid   (trusted_epoch_valid),
+    .trusted_epoch_sec     (trusted_epoch_sec),
     .seu_inject_en         (1'b0),
     .seu_inject_mod_mask   (3'b000),
     .s_valid               (s_valid),
@@ -272,8 +276,10 @@ module miter_full_top (
   rob_ab_tmr_top u_rob_faulty (
     .clk                   (clk),
     .rst_n                 (rst_n),
-    .current_epoch_sec     (current_epoch_sec),
-    .cutover_epoch_sec     (cutover_epoch_sec),
+    .policy_cutover_valid  (policy_cutover_valid),
+    .policy_cutover_epoch_sec (policy_cutover_epoch_sec),
+    .trusted_epoch_valid   (trusted_epoch_valid),
+    .trusted_epoch_sec     (trusted_epoch_sec),
     .seu_inject_en         (seu_inject_en),
     .seu_inject_mod_mask   (seu_inject_mod_mask),
     .s_valid               (s_valid),

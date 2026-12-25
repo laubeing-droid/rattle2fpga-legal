@@ -64,6 +64,7 @@ pub struct BitemporalVerdict {
 
 #[repr(C)]
 pub struct Ownership4Out {
+    pub status: u8,
     pub must_disclose: bool,
     pub total_bps: u16,
     pub reach_mask: u8,
@@ -81,7 +82,7 @@ pub fn summary5_merge(s1: u8, s2: u8) -> u8 {
     (s1 | s2) & 0x1F
 }
 
-// [P2] Stage-indexed burden of proof & statutory presumption resolver
+// [P2] Mathematical reference: rule and stage describe trusted procedural evidence.
 #[total]
 pub fn resolve_burden(ev: u8, rule: &BurdenRule, active_stage: u8) -> u8 {
     if ev == EV_TRUE_ONLY {
@@ -97,7 +98,7 @@ pub fn resolve_burden(ev: u8, rule: &BurdenRule, active_stage: u8) -> u8 {
     }
 }
 
-// [P3] Bitemporal Law & Lex Mitior (retroactive lighter penalty selection)
+// [P3] Mathematical reference: law parameters and eligibility come from verified policy.
 #[total]
 pub fn eval_bitemporal_lex_mitior(
     event_day: u32,
@@ -140,19 +141,43 @@ pub fn eval_bitemporal_lex_mitior(
     }
 }
 
-// [P2/P4] Dual-Mode Pro-Rata Allocator:
-//   - `hamilton_authorized == false` (Default): outputs exact `(payouts, rounding_dust, surplus)`
-//   - `hamilton_authorized == true`  (Statutory authorization): distributes `dust` (< 3) via stable
-//     3-element parallel remainder comparator network (`r_i > r_j`, tie-broken by creditor index `i < j`),
-//     guaranteeing `payout0 + payout1 + payout2 + surplus == pool` with `rounding_dust == 0`.
+// [P2/P4] Conservation applies to both separately authorized modes.
+pub struct HamiltonAuthority {
+    _verified_order: u64,
+}
+
 #[total]
-pub fn eval_pro_rata3(
-    pool: u64,
-    c0: u64,
-    c1: u64,
-    c2: u64,
-    hamilton_authorized: bool
+pub fn eval_pro_rata3(pool: u64, c0: u64, c1: u64, c2: u64) -> ProRata3Out
+    requires {
+        pool <= MAX_CLAIM_CENTS &&
+        c0 <= MAX_CLAIM_CENTS && c1 <= MAX_CLAIM_CENTS && c2 <= MAX_CLAIM_CENTS
+    }
+    ensures {
+        !result.rejected ==>
+            (result.payout0 + result.payout1 + result.payout2 + result.rounding_dust + result.surplus == pool)
+    }
+{
+    allocate_pro_rata3(pool, c0, c1, c2, false)
+}
+
+#[total]
+pub fn eval_pro_rata3_authorized(
+    pool: u64, c0: u64, c1: u64, c2: u64, _authority: &HamiltonAuthority
 ) -> ProRata3Out
+    requires {
+        pool <= MAX_CLAIM_CENTS &&
+        c0 <= MAX_CLAIM_CENTS && c1 <= MAX_CLAIM_CENTS && c2 <= MAX_CLAIM_CENTS
+    }
+    ensures {
+        !result.rejected ==>
+            (result.payout0 + result.payout1 + result.payout2 + result.rounding_dust + result.surplus == pool)
+    }
+{
+    allocate_pro_rata3(pool, c0, c1, c2, true)
+}
+
+#[total]
+fn allocate_pro_rata3(pool: u64, c0: u64, c1: u64, c2: u64, hamilton: bool) -> ProRata3Out
     requires {
         pool <= MAX_CLAIM_CENTS &&
         c0 <= MAX_CLAIM_CENTS && c1 <= MAX_CLAIM_CENTS && c2 <= MAX_CLAIM_CENTS
@@ -184,7 +209,7 @@ pub fn eval_pro_rata3(
 
     let dust: u64 = paid - (q0 + q1 + q2); // Mathematically proven: 0 <= dust <= 2
 
-    if !hamilton_authorized || dust == 0 {
+    if !hamilton || dust == 0 {
         return ProRata3Out {
             rejected: false, payout0: q0, payout1: q1, payout2: q2, rounding_dust: dust, surplus,
         };
@@ -226,13 +251,12 @@ pub fn eval_beneficial_ownership4(
     bps1: u16,
     bps2: u16,
     bps3: u16,
-    root_idx: u8,
-    disclosure_threshold_bps: u16
+    root_idx: u8
 ) -> Ownership4Out
     requires { root_idx < 4 && bps0 <= 10000 && bps1 <= 10000 && bps2 <= 10000 && bps3 <= 10000 }
 {
     // Unrolled 3-step BFS bitmask reachability from `root_idx` across 4 nodes:
-    let mut reach: u8 = 1u8 << (root_idx & 3);
+    let mut reach: u8 = 1u8 << root_idx;
     let row0: u8 = (ctrl_adj16 & 0x000F) as u8;
     let row1: u8 = ((ctrl_adj16 >> 4) & 0x000F) as u8;
     let row2: u8 = ((ctrl_adj16 >> 8) & 0x000F) as u8;
@@ -257,14 +281,17 @@ pub fn eval_beneficial_ownership4(
         | (if (h2 & 0b0100) != 0 { row2 } else { 0 })
         | (if (h2 & 0b1000) != 0 { row3 } else { 0 });
 
-    let total_bps: u16 =
-        (if (reach & 0b0001) != 0 { bps0 } else { 0 }) +
-        (if (reach & 0b0010) != 0 { bps1 } else { 0 }) +
-        (if (reach & 0b0100) != 0 { bps2 } else { 0 }) +
-        (if (reach & 0b1000) != 0 { bps3 } else { 0 });
+    let sum: u32 = (bps0 as u32) + (bps1 as u32) + (bps2 as u32) + (bps3 as u32);
+    if sum > 10_000 {
+        return Ownership4Out { status: 4, must_disclose: false, total_bps: 0, reach_mask: 0 };
+    }
+    let total: u32 =
+        (if (reach & 0b0001) != 0 { bps0 as u32 } else { 0 }) +
+        (if (reach & 0b0010) != 0 { bps1 as u32 } else { 0 }) +
+        (if (reach & 0b0100) != 0 { bps2 as u32 } else { 0 }) +
+        (if (reach & 0b1000) != 0 { bps3 as u32 } else { 0 });
 
-    let must_disclose = total_bps >= disclosure_threshold_bps;
-    Ownership4Out { must_disclose, total_bps, reach_mask: reach }
+    Ownership4Out { status: 1, must_disclose: total >= 500, total_bps: total as u16, reach_mask: reach }
 }
 
 // [P4/M3] Triple Modular Redundancy (TMR) bitwise majority voter

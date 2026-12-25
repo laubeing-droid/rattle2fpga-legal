@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$1"
+source "$(dirname "$0")/lock_value.sh"
+lock="$1"
 install_dir="$(mktemp -d)"
 trap 'rm -rf -- "$install_dir"' EXIT
 
 case "$2" in
     sby)
+        SBY_REPO=$(lock_value "$lock" SBY_REPO)
+        SBY_COMMIT_SHA=$(lock_value "$lock" SBY_COMMIT_SHA)
         git init -q "$install_dir"
         git -C "$install_dir" fetch --depth=1 "$SBY_REPO" "$SBY_COMMIT_SHA"
         git -C "$install_dir" checkout --detach FETCH_HEAD
         make -C "$install_dir" PREFIX="$3" install
         ;;
     rustup)
+        RUSTUP_VERSION=$(lock_value "$lock" RUSTUP_VERSION)
+        RUST_STABLE_TOOLCHAIN=$(lock_value "$lock" RUST_STABLE_TOOLCHAIN)
         arch="$(uname -m)"
         case "$arch" in
-            x86_64) checksum="$RUSTUP_X86_64_SHA256" ;;
-            aarch64) checksum="$RUSTUP_AARCH64_SHA256" ;;
+            x86_64) checksum=$(lock_value "$lock" RUSTUP_X86_64_SHA256) ;;
+            aarch64) checksum=$(lock_value "$lock" RUSTUP_AARCH64_SHA256) ;;
             *) echo "Unsupported Rust installer architecture: $arch" >&2; exit 1 ;;
         esac
         cd "$install_dir"

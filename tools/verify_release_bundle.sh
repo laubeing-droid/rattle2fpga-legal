@@ -9,5 +9,5 @@ fi
 bundle=$(realpath -e -- "$bundle")
 repo=laubeing-droid/rattle2fpga-legal
 gh attestation verify --repo "$repo" \
-    --signer-workflow "$repo/.github/workflows/ci.yml" \
+    --signer-workflow "$repo/.github/workflows/release-provenance.yml" \
     --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners -- "$bundle"

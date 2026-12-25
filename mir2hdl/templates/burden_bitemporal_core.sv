@@ -14,10 +14,16 @@ module burden_bitemporal_core (
   input  wire                       s_valid,
   output wire                       s_ready,
   input  wire       [1:0]           s_evidence,        // 2-bit dual-rail fact evidence
-  input  wire       [7:0]           s_proc_stage,      // Procedural stage (e.g. 8'd1=filing, 8'd2=environmental_tort_inverted)
   input  wire       [31:0]          s_event_day,       // Effective date of conduct
   input  wire       [31:0]          s_eval_day,        // Adjudication / observation date
-  input  wire                       s_allow_lex_mitior,// True for administrative/criminal penalty mitigation
+  // Independent one-shot context from the verified procedure router.
+  input  wire                       procedure_valid,
+  output wire                       procedure_ready,
+  input  wire       [1:0]           procedure_evidence,
+  input  wire       [31:0]          procedure_event_day,
+  input  wire       [31:0]          procedure_eval_day,
+  input  wire       [7:0]           procedure_stage,
+  input  wire                       procedure_allow_lex_mitior,
 
   output logic                      m_valid,
   input  wire                       m_ready,
@@ -30,6 +36,10 @@ module burden_bitemporal_core (
 );
 
   assign s_ready = !m_valid || m_ready;
+  assign procedure_ready = s_valid && s_ready;
+  wire procedure_bound = procedure_valid &&
+                         ({procedure_evidence, procedure_event_day, procedure_eval_day} ==
+                          {s_evidence, s_event_day, s_eval_day});
 
   localparam logic [63:0] OLD_FLAT_PENALTY = 64'd500_000;
   localparam logic [63:0] NEW_FLAT_PENALTY = 64'd300_000;
@@ -47,46 +57,48 @@ module burden_bitemporal_core (
     comb_issue      = legal_pkg::ISSUE_PENDING;
     comb_presump_id = 16'd0;
 
-    // 1. Resolve Burden of Proof by Stage (Bill C-22 / Procedural Law Table)
-    case (s_evidence)
-      legal_pkg::EV_TRUE_ONLY:  comb_issue = legal_pkg::ISSUE_ESTABLISHED;
-      legal_pkg::EV_FALSE_ONLY: comb_issue = legal_pkg::ISSUE_REBUTTED;
-      legal_pkg::EV_BOTH:       comb_issue = legal_pkg::ISSUE_CONFLICT;
-      default: begin // EV_NEITHER (Missing evidence)
-        if (s_proc_stage == 8'd1) begin
-          // Stage 1: Ordinary claimant burden -> unproven claim is rebutted
-          comb_issue      = legal_pkg::ISSUE_REBUTTED;
-          comb_presump_id = 16'hA101;
-        end else if (s_proc_stage == 8'd2) begin
-          // Stage 2: Statutory inverted burden (respondent must disprove fault) -> presumed established!
-          comb_issue      = legal_pkg::ISSUE_ESTABLISHED;
-          comb_presump_id = 16'hB202;
-        end else begin
-          // Stage 0 / discretionary stage with no presumption -> suspend for manual fact-finding
-          comb_issue      = legal_pkg::ISSUE_PENDING;
-          comb_presump_id = 16'd0;
-        end
-      end
-    endcase
-
-    // 2. Bitemporal *Lex Mitior* Selection
     comb_ver       = 16'd0;
     comb_pen       = 64'd0;
     comb_mitigated = 1'b0;
-    comb_review    = 1'b0;
+    comb_review    = !procedure_bound;
 
-    if (s_eval_day < s_event_day) begin
-      comb_review = 1'b1;
-    end else if (s_event_day >= CUTOVER_DAY) begin
-      comb_ver = 16'h0002;
-      comb_pen = (comb_issue == legal_pkg::ISSUE_ESTABLISHED) ? NEW_FLAT_PENALTY : 64'd0;
-    end else if ((s_eval_day >= CUTOVER_DAY) && s_allow_lex_mitior && (NEW_FLAT_PENALTY < OLD_FLAT_PENALTY)) begin
-      comb_ver       = 16'h0002;
-      comb_pen       = (comb_issue == legal_pkg::ISSUE_ESTABLISHED) ? NEW_FLAT_PENALTY : 64'd0;
-      comb_mitigated = (comb_issue == legal_pkg::ISSUE_ESTABLISHED);
-    end else begin
-      comb_ver = 16'h0001;
-      comb_pen = (comb_issue == legal_pkg::ISSUE_ESTABLISHED) ? OLD_FLAT_PENALTY : 64'd0;
+    if (procedure_bound) begin
+      // 1. Resolve Burden of Proof by Stage (Bill C-22 / Procedural Law Table)
+      case (s_evidence)
+        legal_pkg::EV_TRUE_ONLY:  comb_issue = legal_pkg::ISSUE_ESTABLISHED;
+        legal_pkg::EV_FALSE_ONLY: comb_issue = legal_pkg::ISSUE_REBUTTED;
+        legal_pkg::EV_BOTH:       comb_issue = legal_pkg::ISSUE_CONFLICT;
+        default: begin // EV_NEITHER (Missing evidence)
+          if (procedure_stage == 8'd1) begin
+            // Stage 1: Ordinary claimant burden -> unproven claim is rebutted
+            comb_issue      = legal_pkg::ISSUE_REBUTTED;
+            comb_presump_id = 16'hA101;
+          end else if (procedure_stage == 8'd2) begin
+            // Stage 2: Statutory inverted burden (respondent must disprove fault) -> presumed established!
+            comb_issue      = legal_pkg::ISSUE_ESTABLISHED;
+            comb_presump_id = 16'hB202;
+          end else begin
+            // Stage 0 / discretionary stage with no presumption -> suspend for manual fact-finding
+            comb_issue      = legal_pkg::ISSUE_PENDING;
+            comb_presump_id = 16'd0;
+          end
+        end
+      endcase
+
+      // 2. Bitemporal *Lex Mitior* Selection
+      if (s_eval_day < s_event_day) begin
+        comb_review = 1'b1;
+      end else if (s_event_day >= CUTOVER_DAY) begin
+        comb_ver = 16'h0002;
+        comb_pen = (comb_issue == legal_pkg::ISSUE_ESTABLISHED) ? NEW_FLAT_PENALTY : 64'd0;
+      end else if ((s_eval_day >= CUTOVER_DAY) && procedure_allow_lex_mitior && (NEW_FLAT_PENALTY < OLD_FLAT_PENALTY)) begin
+        comb_ver       = 16'h0002;
+        comb_pen       = (comb_issue == legal_pkg::ISSUE_ESTABLISHED) ? NEW_FLAT_PENALTY : 64'd0;
+        comb_mitigated = (comb_issue == legal_pkg::ISSUE_ESTABLISHED);
+      end else begin
+        comb_ver = 16'h0001;
+        comb_pen = (comb_issue == legal_pkg::ISSUE_ESTABLISHED) ? OLD_FLAT_PENALTY : 64'd0;
+      end
     end
   end
 
@@ -111,6 +123,20 @@ module burden_bitemporal_core (
       end
     end
   end
+
+`ifdef FORMAL
+  logic f_past_valid = 1'b0;
+  always @(posedge clk) begin
+    f_past_valid <= 1'b1;
+    if (!f_past_valid)
+      assume (!rst_n);
+    if (f_past_valid && rst_n && $past(rst_n && s_valid && s_ready && !procedure_bound)) begin
+      assert (m_valid && m_bitemporal_review_req && !m_retro_mitigated);
+      assert (m_issue_outcome == legal_pkg::ISSUE_PENDING);
+      assert ({m_presumption_id, m_applied_version, m_final_penalty} == 96'd0);
+    end
+  end
+`endif
 
 endmodule : burden_bitemporal_core
 

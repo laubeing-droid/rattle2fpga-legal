@@ -9,9 +9,11 @@ module rob_ab_tmr_top (
   input  wire                        clk,
   input  wire                        rst_n,
 
-  // Epoch Clock & Atomic Statute Cutover Configuration
-  input  wire        [63:0]          current_epoch_sec,
-  input  wire        [63:0]          cutover_epoch_sec,
+  // Separate trusted control plane and clock, never part of the fact stream.
+  input  wire                        policy_cutover_valid,
+  input  wire        [63:0]          policy_cutover_epoch_sec,
+  input  wire                        trusted_epoch_valid,
+  input  wire        [63:0]          trusted_epoch_sec,
 
   // Formal / Test Single-Event Upset (SEU) Fault Injection Port (0=none, 1=flip replica 0)
   input  wire                        seu_inject_en,
@@ -47,7 +49,8 @@ module rob_ab_tmr_top (
 `endif
     rob_ab_lane u_lane (
       .clk(clk), .rst_n(rst_n),
-      .current_epoch_sec(current_epoch_sec), .cutover_epoch_sec(cutover_epoch_sec),
+      .policy_cutover_valid(policy_cutover_valid), .policy_cutover_epoch_sec(policy_cutover_epoch_sec),
+      .trusted_epoch_valid(trusted_epoch_valid), .trusted_epoch_sec(trusted_epoch_sec),
       .s_valid(s_valid), .s_ready(lane_ready[lane]), .s_is_complex_audit(s_is_complex_audit),
       .s_ev_jurisdiction(s_ev_jurisdiction), .s_ev_exemption(s_ev_exemption),
       .s_amount_cents(s_amount_cents), .s_delay_days(s_delay_days),
@@ -89,9 +92,11 @@ module rob_ab_lane (
   input  wire                        clk,
   input  wire                        rst_n,
 
-  // Epoch Clock & Atomic Statute Cutover Configuration
-  input  wire        [63:0]          current_epoch_sec,
-  input  wire        [63:0]          cutover_epoch_sec,
+  // Separate trusted control plane and clock, never part of the fact stream.
+  input  wire                        policy_cutover_valid,
+  input  wire        [63:0]          policy_cutover_epoch_sec,
+  input  wire                        trusted_epoch_valid,
+  input  wire        [63:0]          trusted_epoch_sec,
 
   // Streaming Transaction Input
   input  wire                        s_valid,
@@ -110,7 +115,26 @@ module rob_ab_lane (
   output logic       [15:0]          m_active_statute_slot // 16'h000A = Slot-A, 16'h000B = Slot-B
 );
 /* verilator lint_on DECLFILENAME */
-  wire use_slot_b = (current_epoch_sec >= cutover_epoch_sec);
+  logic cutover_configured, slot_b_activated;
+  logic [63:0] cutover_epoch_sec;
+  wire policy_ready = cutover_configured && trusted_epoch_valid;
+  wire crossing = policy_ready && (trusted_epoch_sec >= cutover_epoch_sec);
+  wire use_slot_b = slot_b_activated || crossing;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      cutover_configured <= 1'b0;
+      cutover_epoch_sec <= 64'd0;
+      slot_b_activated <= 1'b0;
+    end else begin
+      if (!cutover_configured && policy_cutover_valid) begin
+        cutover_configured <= 1'b1;
+        cutover_epoch_sec <= policy_cutover_epoch_sec;
+      end
+      if (crossing)
+        slot_b_activated <= 1'b1;
+    end
+  end
 
   legal_pkg::verdict_status_e chosen_st;
   legal_pkg::modality_e chosen_mod;
@@ -164,7 +188,7 @@ module rob_ab_lane (
   wire head_ready     = (rob_count > 3'd0) && rob_occupied[head_ptr] && (rob_countdown[head_ptr] == 2'd0);
   wire do_retire      = head_ready && out_can_accept;
 
-  assign s_ready      = (rob_count < 3'd4) || do_retire;
+  assign s_ready      = policy_ready && ((rob_count < 3'd4) || do_retire);
   wire do_alloc       = s_valid && s_ready;
 
   integer i;
@@ -223,6 +247,31 @@ module rob_ab_lane (
       endcase
     end
   end
+
+`ifdef POLICY_FORMAL
+  logic f_past_valid = 1'b0;
+  always @(posedge clk) begin
+    f_past_valid <= 1'b1;
+    if (!f_past_valid)
+      assume (!rst_n);
+    if (f_past_valid && rst_n && $past(rst_n)) begin
+      if ($past(cutover_configured))
+        assert (cutover_configured && cutover_epoch_sec == $past(cutover_epoch_sec));
+      if (!$past(cutover_configured) && $past(policy_cutover_valid))
+        assert (cutover_configured && cutover_epoch_sec == $past(policy_cutover_epoch_sec));
+      if ($past(use_slot_b))
+        assert (use_slot_b && slot_b_activated);
+      assert (policy_ready || !s_ready);
+    end
+  end
+
+  for (genvar slot = 0; slot < 4; slot = slot + 1) begin : check_policy_tag
+    always @(posedge clk) begin
+      if (f_past_valid && rst_n && $past(rst_n && do_alloc && tail_ptr == slot[1:0]))
+        assert (rob_slot_tag[slot] == ($past(use_slot_b) ? 16'h000B : 16'h000A));
+    end
+  end
+`endif
 
 endmodule : rob_ab_lane
 

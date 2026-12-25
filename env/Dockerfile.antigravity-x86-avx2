@@ -16,7 +16,7 @@ RUN groupadd --gid 10001 antigravity && \
     useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash antigravity && \
     install -d -o antigravity -g antigravity /opt/rustup /opt/cargo /workspace
 
-COPY VENDOR_SNAPSHOT.lock env/install_pinned_tool.sh /tmp/pinned-tools/
+COPY VENDOR_SNAPSHOT.lock env/install_pinned_tool.sh env/lock_value.sh /tmp/pinned-tools/
 USER antigravity
 ENV HOME=/home/antigravity
 ENV PATH="$HOME/.local/bin:${PATH}"

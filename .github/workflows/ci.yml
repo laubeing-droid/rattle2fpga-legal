@@ -15,13 +15,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Run CI Static Guardrails (Zero-extern, Parser P-01~P-03, No Escape Hatches)
         run: python3 tools/ci_gates.py
 
       - name: Install locked Rust toolchain
         run: |
-          source VENDOR_SNAPSHOT.lock
+          source env/lock_value.sh
+          RUST_STABLE_TOOLCHAIN=$(lock_value VENDOR_SNAPSHOT.lock RUST_STABLE_TOOLCHAIN)
           rustup toolchain install "$RUST_STABLE_TOOLCHAIN" --profile minimal
           rustup override set "$RUST_STABLE_TOOLCHAIN"
 
@@ -53,16 +56,17 @@ jobs:
     name: Real AnTT Machine-Checked Proofs (--no-cache) and ECP5 release
     runs-on: ubuntu-24.04
     needs: [static-gates-and-rust, rtl-formal-and-parity]
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Build AnTT from locked upstream snapshot
         run: |
-          source VENDOR_SNAPSHOT.lock
+          source env/lock_value.sh
+          ANTT_RUST_TOOLCHAIN=$(lock_value VENDOR_SNAPSHOT.lock ANTT_RUST_TOOLCHAIN)
+          UPSTREAM_REPO=$(lock_value VENDOR_SNAPSHOT.lock UPSTREAM_REPO)
+          UPSTREAM_COMMIT_SHA=$(lock_value VENDOR_SNAPSHOT.lock UPSTREAM_COMMIT_SHA)
           rustup toolchain install "$ANTT_RUST_TOOLCHAIN" --profile minimal
           rustup override set "$ANTT_RUST_TOOLCHAIN"
           mkdir -p "$HOME/vendor" "$HOME/.local/bin"
@@ -80,18 +84,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends yosys nextpnr-ecp5 fpga-trellis verilator z3
           bash env/install_pinned_tool.sh VENDOR_SNAPSHOT.lock sby "$HOME/.local"
           export PATH="$HOME/.local/bin:$PATH"
-          source VENDOR_SNAPSHOT.lock
+          source env/lock_value.sh
+          RUST_STABLE_TOOLCHAIN=$(lock_value VENDOR_SNAPSHOT.lock RUST_STABLE_TOOLCHAIN)
           rustup toolchain install "$RUST_STABLE_TOOLCHAIN" --profile minimal
           rustup override set "$RUST_STABLE_TOOLCHAIN"
           bash fpga/ecp5_synth_sta.sh 2 100
 
-      - name: Attest the build bundle from main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
-        with:
-          subject-path: fpga/build/legal_engine_core_k2.build.tar
-
-      - name: Store the attested bundle
+      - name: Store the checked main build bundle
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -105,6 +104,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Open-Source EDA Toolchain (Verilator, Yosys, Z3, ECP5)
         run: |
@@ -118,7 +119,8 @@ jobs:
 
       - name: Install locked Rust toolchain
         run: |
-          source VENDOR_SNAPSHOT.lock
+          source env/lock_value.sh
+          RUST_STABLE_TOOLCHAIN=$(lock_value VENDOR_SNAPSHOT.lock RUST_STABLE_TOOLCHAIN)
           rustup toolchain install "$RUST_STABLE_TOOLCHAIN" --profile minimal
           rustup override set "$RUST_STABLE_TOOLCHAIN"
 
@@ -175,6 +177,9 @@ jobs:
 
       - name: SymbiYosys CTD admission and ordering
         run: cd sim && sby -f ctd_order.sby
+
+      - name: SymbiYosys verified policy and bounds
+        run: cd sim && sby -f policy_boundaries.sby
 
       - name: Pilot Parallel Verilator Parity + Power-On BIST + Reproducible Build Check
         run: |

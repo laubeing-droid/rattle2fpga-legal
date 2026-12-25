@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+[tasks]
+burden
+ownership
+rob
+
+[options]
+mode prove
+depth 6
+
+[engines]
+smtbmc --unroll --nopresat z3
+
+[script]
+read -formal legal_pkg.sv
+burden: read_verilog -sv -formal -noautowire burden_bitemporal_core.sv
+burden: prep -top burden_bitemporal_core
+ownership: read_verilog -sv -formal -noautowire ownership_penetration4_core.sv
+ownership: prep -top ownership_penetration4_core
+rob: read_verilog -sv -formal -noautowire -DPOLICY_FORMAL rob_ab_tmr_top.sv
+rob: prep -top rob_ab_lane
+async2sync
+
+[files]
+../rtl/legal_pkg.sv
+../rtl/burden_bitemporal_core.sv
+../rtl/ownership_penetration4_core.sv
+../rtl/rob_ab_tmr_top.sv
