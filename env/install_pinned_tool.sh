@@ -20,12 +20,16 @@ case "$2" in
             *) echo "Unsupported Rust installer architecture: $arch" >&2; exit 1 ;;
         esac
         cd "$install_dir"
-        curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-            "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$arch-unknown-linux-gnu/rustup-init" \
-            --output rustup-init
+        if [[ -f "${3:-}" ]]; then
+            cp -- "$3" rustup-init
+        else
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+                "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$arch-unknown-linux-gnu/rustup-init" \
+                --output rustup-init
+        fi
         printf '%s  rustup-init\n' "$checksum" | sha256sum --check
         chmod +x rustup-init
         ./rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_STABLE_TOOLCHAIN"
         ;;
-    *) echo "Usage: $0 LOCK {sby PREFIX|rustup}" >&2; exit 1 ;;
+    *) echo "Usage: $0 LOCK {sby PREFIX|rustup [installer-file]}" >&2; exit 1 ;;
 esac

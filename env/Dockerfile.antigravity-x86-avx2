@@ -12,15 +12,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libfl-dev libreadline-dev tcl-dev graphviz xdot jq && \
     rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --shell /bin/bash antigravity && \
+RUN groupadd --gid 10001 antigravity && \
+    useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash antigravity && \
     install -d -o antigravity -g antigravity /opt/rustup /opt/cargo /workspace
 
 COPY VENDOR_SNAPSHOT.lock env/install_pinned_tool.sh /tmp/pinned-tools/
 USER antigravity
 ENV HOME=/home/antigravity
 ENV PATH="$HOME/.local/bin:${PATH}"
-RUN bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock sby "$HOME/.local" && \
-    bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock rustup
+RUN bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock sby "$HOME/.local"
+RUN --mount=type=cache,id=rattle2fpga-rustup-downloads,target=/opt/rustup/downloads,uid=10001,gid=10001,sharing=locked \
+    bash /tmp/pinned-tools/install_pinned_tool.sh /tmp/pinned-tools/VENDOR_SNAPSHOT.lock rustup \
+        "/opt/rustup/downloads/rustup-init-$(uname -m)"
 
 WORKDIR /workspace
 COPY --chown=antigravity:antigravity . /workspace/rattle2fpga-legal
