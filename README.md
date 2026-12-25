@@ -13,45 +13,57 @@
 
 > **硅之运算，法之衡平。**
 
----
-
-## 一、什么是法律规则的硬件级形式化验证？为什么这件事至关重要？
-
-- **从“软件验证”延伸到“硅片电路”**：以 Lean 4、AnTT、Rattle 为代表的交互式定理证明与契约编程语言，已经证明可以把成文法中的刚性条件、阈值与顺位转译为数学命题并由机器穷尽检验；而 `rattle2fpga-legal` 进一步将证明链条从编译器中间表示（**MIR**）直接降级为周期精确的 **SystemVerilog RTL** 与可烧录 **FPGA 比特流**，确保硬件门级电路在物理时钟周期内与法条数学规约逐比特一致，且彻底消除运行时内存越界、算术溢出、浮点漂移与软件长尾抖动。
-- **严格的法学边界克制**：本项目仅面向成文法与合规规范中**具有明确构成要件、数值门槛、法定顺位、期间计算与程序条件**的确定性规则。凡“情节严重”“合理期限”“显失公平”等需要法官结合个案情理衡平裁量的开放条款，一律保留给人类裁判者，**机器绝不越界替法官判案**。
-- **四条核心工程铁律（Phase 0 – Phase 4 全栈基线）**：
-  1. **零模态隔离**：`3'd0` 永远保留为 `MOD_NONE`（无效/未决），绝不把默认零值、规则冲突或越界坏输入静默坍缩为 `MOD_PERMITTED`（`3'd1`）。
-  2. **物理边界显式拒收（`InputGuard`）+ 内部契约窄化**：芯片入口先用全宽 64 位硬件比较器拦截越界脏输入（显式置位 `STATUS_INPUT_REJECTED`），再在守卫后方安全窄化内部数据通路（金额 `64 -> 44 bit`，天数 `64 -> 12 bit`，合计节省 72 位内部通路位宽）。
-  3. **证书绑定式降级与双模式分摊守恒**：常数除法必须命中 `cert.rs` 数学不等式核验白名单与 `MirLoweringLemmas.antt` 机器定理；三方比例分摊默认输出严格守恒三元组 `(payouts, dust, surplus)`，仅在法定明文授权（`hamilton_authorized == 1`）时启用并行稳定余数排序网络分配最大余数。
-  4. **异构宽算术参考 Miter 与防侧信道/抗辐射形式化证明**：等价验证锚定未优化宽算术黄金参考核 `rtl/golden_miter_ref.sv`；安全验证通过双副本自合成（2-Copy Self-Composition）无界证明控制流握手拍数与机密金额零耦合（Constant-Time Non-Interference），并通过无界 IC3/PDR 证明三模冗余（TMR）单粒子翻转（SEU）100% 自动掩蔽自愈。
+[典型法律计算问题](#sec-cases) · [怎样看懂验证结果](#sec-how-to-read) · [与软件形式化的关系](#sec-positioning) · [全栈验证总账](#sec-scorecard) · [按角色导览](#sec-guide) · [快速复现](#sec-quickstart) · [TCB 与许可](#sec-tcb)
 
 ---
 
-## 二、这个项目能做什么？
+<a id="sec-cases"></a>
+## 一、先看 4 个真实法律计算问题：为什么法律规则需要“硬件级验证”？
 
-- **覆盖 Phase 0 – Phase 4 全栈法学硬件原语**：
-  - **P0 最小闭环基线**：破产费用无溢出减法判定（`petition2_core`，彻底消除 `u64` 加法回卷陷阱）、静态优先 DAG 掩码裁决与 `/20` 96 位乘移位强度削弱（`dag_verdict_core`）、2-bit 证据格与 5-bit `YorumOzeti5` 按位 OR 解释摘要同态通道。
-  - **P1 验证型编译器后端（`mir2hdl` v0.4.0）**：`InputGuard` 物理边界拒收 + 内部位宽窄化、Granlund-Montgomery 常数除法证书白名单（`/20` 44b/u64、`/100` 44b）、跨法条 CSE 比较器去重、静态优先环检测与并行 `$onehot0` 多路器、`--fault-tolerant=tmr` 自动三模冗余插桩。
-  - **P2 开放结构、举证责任与分摊守恒**：阶段化举证责任推定表 `BurdenRule`（`resolve_burden`）、无溢出银行家舍入（`r` vs `d - r`）、三方比例分摊守恒核（`pro_rata3_hamilton_core`）及 SMT `.vcd` 波形自动反译《法学冲突案例审查报告》（`tools/vcd_to_legal_case.py`）。
-  - **P3 双时间轴与有状态违约救济**：双时间轴“从旧兼从轻”（*Lex Mitior*）与单调性守卫参数表（`burden_bitemporal_core`）、保留 `breachedEver` 违约历史不变量的 128-bit BRAM 状态槽状态机（`ctd_slot_fsm`，含同槽连刷 RAW 旁路前递、重传序列号幂等与槽满显式 `STATUS_CAPACITY_EXCEEDED` 拒收）。
-  - **P4 复杂金融清算与高可靠微架构**：法定授权并行最大余数网络、霍菲尔德对偶静态对合校验、零堆分配 4×4 有界 3 跳股权穿透与一致行动人合并核（`ownership_penetration4_core`）、快慢双通道 4 槽 ROB 保序提交 + 纪元单拍原子 A/B 热切换 + TMR 自愈顶层（`rob_ab_tmr_top`）。
+写错一条常规业务代码，往往只是系统报错；但当具有明确金额、顺位、期间与程序门槛的法定规则被部署为自动计算或清算系统时，一个隐蔽的整数溢出、四舍五入丢分钱，或是输入脏数据引发的“默认放行”，都可能直接导致裁断结果偏离法条。以下 4 个问题均已在本仓库完成数学证明与可综合 FPGA 数字电路实现：
 
-### 一个端到端真实示例：如何用数学证明消灭 64 位硬件除法器？
+1. **大额破产与清算会“算爆”吗？**  
+   在破产费用与债务门槛判定中，如果把两笔超大金额直接做 64 位无符号整数相加，一旦超出上限发生回卷，巨额数额就会瞬间变成一个很小的数，从而被误判为“未达法定门槛”。本项目在 [`rtl/petition2_core.sv`](rtl/petition2_core.sv) 中强制改写为**无溢出减法判定**，并由 [`FullStackProofs.antt`](specs_antt/src/FullStackProofs.antt) 从数学上证明其在全值域内绝不回卷。
+2. **三人按比例分摊多出来的“1 分钱尾差”归谁？**  
+   传统程序在按比例分配财产或清算款时，常常各自四舍五入或把尾差静默吞掉，导致“分出去的钱加起来不等于总池子”。本项目在 [`rtl/pro_rata3_hamilton_core.sv`](rtl/pro_rata3_hamilton_core.sv) 中默认严格守恒输出三元组（各份份额、未分配尘埃与盈余），仅在存在法定明文授权开关时，才启用并行的最大余数法（Hamilton）完成尾差分配。
+3. **行为时与裁判时法律不同，且关键事实“真伪不明”怎么办？**  
+   新旧法交替适用与举证责任倒置极易在多层 `if-else` 中漏判分支。本项目在 [`rtl/burden_bitemporal_core.sv`](rtl/burden_bitemporal_core.sv) 中将双时间轴“从旧兼从轻”（*Lex Mitior*）与阶段化举证责任推定固化为硬件查找与判定逻辑，确保规则变更单调受控、关键事实存疑时严格按法定举证规则裁断。
+4. **输入越界、法条冲突，或芯片遭遇偶发翻转时，机器会“静默放行”吗？**  
+   普通系统里“默认为 0”往往被当成“允许/通过”。本项目在 [`rtl/dag_verdict_core.sv`](rtl/dag_verdict_core.sv) 与 [`rtl/rob_ab_tmr_top.sv`](rtl/rob_ab_tmr_top.sv) 中将 `0` 永久保留为无效/未决状态，在芯片入口用全宽比较器显式拦截越界脏输入，并通过三模冗余（TMR）表决机制自动掩蔽单粒子翻转（SEU）；配套硬件核还涵盖防环形死循环的有界 4×4 股权穿透核（[`rtl/ownership_penetration4_core.sv`](rtl/ownership_penetration4_core.sv)）与保留历史违约印记不可抹除的状态机（[`rtl/ctd_slot_fsm.sv`](rtl/ctd_slot_fsm.sv)）。
 
-在法定违约金与合规核验场景中，对满足管辖权、无豁免但书、金额 $\ge 10{,}000{,}000$ 分且逾期 $> 30$ 日的禁止类交易，需按法定比例计算 **5% 罚金**（即 `amount_cents / 20`）。在单周期组合逻辑中直接综合 64 位除法器 `/ 20` 会导致关键路径崩塌且引发 SMT 求解器爆炸。
-
-项目在 [MirLoweringLemmas.antt](specs_antt/src/MirLoweringLemmas.antt) 中同时机器证明了两套精确乘移位证书：
-1. **试点 6 级移位加法核（0 除法器、0 乘法器、0 DSP）**：利用 $5 \times 225{,}179{,}981{,}368{,}525 = 2^{50} + 1$，对全部 $x \le 10^{15}$ 证明：
-
-$$
-\left\lfloor \frac{x}{20} \right\rfloor = \left\lfloor \frac{\lfloor x / 4 \rfloor \times 225{,}179{,}981{,}368{,}525}{2^{50}} \right\rfloor
-$$
-
-2. **P0–P4 窄化 96 位与全 64 位证书白名单（对齐 `mir2hdl/src/cert.rs`）**：通过 `InputGuard` 将金额收束至 $x < 2^{44}$ 后，利用 $20 \times 14{,}073{,}748{,}835{,}533 = 2^{48} + 4$（`div20_narrow96_exact`）与 $25 \times 11{,}258{,}999{,}068{,}427 = 2^{48} + 19$（`div100_narrow96_exact`），外加覆盖全部 $x < 2^{64}$ 的 128 位证书（`div20_full_u64_exact`），实现零误差强度削弱。
+> **法学边界声明**：本项目仅面向成文法与合规规范中**具有明确构成要件、数值门槛、法定顺位、期间计算与程序条件**的确定性规则。凡“情节严重”“合理期限”“显失公平”等需要法官结合个案情理衡平裁量的开放条款，一律保留给人类裁判者，**机器绝不越界替法官判案**。
 
 ---
 
-## 三、全栈实测验证总账（Verification Scorecard）
+<a id="sec-how-to-read"></a>
+## 二、怎样看懂这里的“全链路验证”？
+
+不妨用一个最简单的例子来理解：**假设法定违约金规则规定“交易金额达到门槛且逾期满 30 日才按 5% 计罚，但格式越界或超上限的坏输入必须明确拒收，绝不能被当成 0 元放行”。** 普通软件测试只能抽查几十万个样本，而本项目通过三层机制把这条规则从纸面一直锁死到物理门级电路：
+
+- **第一层｜数学规约证明（AnTT + Lean 4 零公理桥）**：先用数学定理证明这条规则公式与状态转换对**所有可能输入**都逻辑自洽、无溢出、无矛盾、分摊恒守恒——而不是只测几组样例。
+- **第二层｜门级电路与物理安全证明（SymbiYosys + Yosys LEC）**：再把待烧入 FPGA 的电路与未优化的黄金宽算术参考电路并排比对，证明每一拍时钟输出逐比特一致；同时无界证明执行拍数不随敏感金额变化（防时序侧信道泄露），且任意单份副本发生比特翻转时结果依然正确（TMR 抗辐射自愈）。
+- **第三层｜波形自动反译给法律人复核（`.vcd` → 《法学案例审查报告》）**：验证器抓到的反例或边界覆盖轨迹通常是工程师才看得懂的数字波形文件（`.vcd`）。本项目提供 [`tools/vcd_to_legal_case.py`](tools/vcd_to_legal_case.py)，可自动把这些波形反译为结构化的中文 **《法学案例审查报告》**（含状态、道义模态、命中条文编号、罚金与解释摘要），**不懂硬件代码也能直接对照法条原文复核逻辑**。
+
+---
+
+<a id="sec-positioning"></a>
+## 三、从“审法条”到“跑法条”：与纯软件法律形式化的技术分工
+
+随着交互式定理证明在成文法领域快速推进，法律形式化验证正在形成上下衔接的两条技术路径——二者并不替代，而是**“立法体检”与“可信执行”**的纵深互补：
+
+| 维度 | 纯软件定理证明（如 Lean 4 立法检视） | 硬件级形式化可信计算（`rattle2fpga-legal`） |
+| :--- | :--- | :--- |
+| **核心问题** | 法条怎么写才没有逻辑冲突、计算断崖与盲区？ | 已确认的确定性规则在落地执行时，如何确保物理电路绝不偏离规约？ |
+| **技术重心** | 大规模法条建模、跨条文体检、修法草案事前压力测试与人工法学复核 | 验证型编译器降级、门级等价证明、防侧信道恒定时间与 TMR 容错 FPGA 电路 |
+| **适用场景** | 立法研究、司法解释校对、公共合规解读与零幻觉规则知识库 | 无操作系统、无浮点漂移、纳秒级确定性响应、可抗故障的高可信裁决与清算节点 |
+| **生态衔接** | 向上输出经机器验证的成文法数学规约 | 通过零黑盒公理的 [`FullStackProofs.lean`](lean_bridge/RattleLegalBridge/FullStackProofs.lean) 与 Lean 4 规格互通，向下直通硅片比特流 |
+
+---
+
+<a id="sec-scorecard"></a>
+## 四、全栈实测验证总账与技术深潜
+
+以下指标均来自本仓库可一键复现的实机验证结果（无缓存证明、真实开源综合布局布线静态时序分析与独立审计）：
 
 | 验证维度 | 核心工具 / 构件 | 实测结果 | 覆盖范围与关键指标 |
 | :--- | :--- | :--- | :--- |
@@ -66,9 +78,42 @@ $$
 | **差分模糊轰炸与 VCD 反译** | `tools/differential_rule_fuzzer.py` + `tools/vcd_to_legal_case.py` | **PASS（125,000 帧 0 偏差）** | 5 大模块各 25,000 帧极端边界对账；实测从 SBY 真实 `.vcd` 波形反译输出《法学案例审查报告》 |
 | **Lattice ECP5 真实布局布线 STA** | `yosys synth_ecp5` + `nextpnr-ecp5 --85k` | **全线 > 125 MHz PASS** | `dag_verdict_core`：**227.12 MHz**（354 LUT4 / 227 CCU2C / 65 FF / 9 MULT18X18D）；`rob_ab_tmr_top`：**154.13 MHz**（330 LUT4 / 124 CCU2C / 60 FF / 0 DSP）；试点单核 `K=3`：**152.14 MHz**（339 LUT4 / 356 FF / 0 DSP） |
 
----
+<details>
+<summary><b>展开查看：四条核心硬件工程铁律与 P0–P4 全栈原语明细</b></summary>
 
-## 四、核心架构与仓库导览
+- **四条核心工程铁律（Phase 0 – Phase 4 全栈基线）**：
+  1. **零模态隔离**：`3'd0` 永远保留为 `MOD_NONE`（无效/未决），绝不把默认零值、规则冲突或越界坏输入静默坍缩为 `MOD_PERMITTED`（`3'd1`）。
+  2. **物理边界显式拒收（`InputGuard`）+ 内部契约窄化**：芯片入口先用全宽 64 位硬件比较器拦截越界脏输入（显式置位 `STATUS_INPUT_REJECTED`），再在守卫后方安全窄化内部数据通路（金额 `64 -> 44 bit`，天数 `64 -> 12 bit`，合计节省 72 位内部通路位宽）。
+  3. **证书绑定式降级与双模式分摊守恒**：常数除法必须命中 `mir2hdl/src/cert.rs` 数学不等式核验白名单与 `MirLoweringLemmas.antt` 机器定理；三方比例分摊默认输出严格守恒三元组 `(payouts, dust, surplus)`，仅在法定明文授权（`hamilton_authorized == 1`）时启用并行稳定余数排序网络分配最大余数。
+  4. **异构宽算术参考 Miter 与防侧信道/抗辐射形式化证明**：等价验证锚定未优化宽算术黄金参考核 `rtl/golden_miter_ref.sv`；安全验证通过双副本自合成（2-Copy Self-Composition）无界证明控制流握手拍数与机密金额零耦合（Constant-Time Non-Interference），并通过无界 IC3/PDR 证明三模冗余（TMR）单粒子翻转（SEU）100% 自动掩蔽自愈。
+
+- **Phase 0 – Phase 4 全栈法学硬件原语**：
+  - **P0 最小闭环基线**：破产费用无溢出减法判定（`petition2_core`，彻底消除 `u64` 加法回卷陷阱）、静态优先 DAG 掩码裁决与 `/20` 96 位乘移位强度削弱（`dag_verdict_core`）、2-bit 证据格与 5-bit `YorumOzeti5` 按位 OR 解释摘要同态通道。
+  - **P1 验证型编译器后端（`mir2hdl` v0.4.0）**：`InputGuard` 物理边界拒收 + 内部位宽窄化、Granlund-Montgomery 常数除法证书白名单（`/20` 44b/u64、`/100` 44b）、跨法条 CSE 比较器去重、静态优先环检测与并行 `$onehot0` 多路器、`--fault-tolerant=tmr` 自动三模冗余插桩。
+  - **P2 开放结构、举证责任与分摊守恒**：阶段化举证责任推定表 `BurdenRule`（`resolve_burden`）、无溢出银行家舍入（`r` vs `d - r`）、三方比例分摊守恒核（`pro_rata3_hamilton_core`）及 SMT `.vcd` 波形自动反译《法学冲突案例审查报告》（`tools/vcd_to_legal_case.py`）。
+  - **P3 双时间轴与有状态违约救济**：双时间轴“从旧兼从轻”（*Lex Mitior*）与单调性守卫参数表（`burden_bitemporal_core`）、保留 `breachedEver` 违约历史不变量的 128-bit BRAM 状态槽状态机（`ctd_slot_fsm`，含同槽连刷 RAW 旁路前递、重传序列号幂等与槽满显式 `STATUS_CAPACITY_EXCEEDED` 拒收）。
+  - **P4 复杂金融清算与高可靠微架构**：法定授权并行最大余数网络、霍菲尔德对偶静态对合校验、零堆分配 4×4 有界 3 跳股权穿透与一致行动人合并核（`ownership_penetration4_core`）、快慢双通道 4 槽 ROB 保序提交 + 纪元单拍原子 A/B 热切换 + TMR 自愈顶层（`rob_ab_tmr_top`）。
+
+</details>
+
+<details>
+<summary><b>展开查看：端到端数学示例——如何用机器证明消灭 64 位硬件除法器（`/ 20` 与 `/ 100` 乘移位证书）</b></summary>
+
+在法定违约金与合规核验场景中，对满足管辖权、无豁免但书、金额 $\ge 10{,}000{,}000$ 分且逾期 $> 30$ 日的禁止类交易，需按法定比例计算 **5% 罚金**（即 `amount_cents / 20`）。在单周期组合逻辑中直接综合 64 位除法器 `/ 20` 会导致关键路径崩塌且引发 SMT 求解器爆炸。
+
+项目在 [MirLoweringLemmas.antt](specs_antt/src/MirLoweringLemmas.antt) 中同时机器证明了两套精确乘移位证书：
+1. **试点 6 级移位加法核（0 除法器、0 乘法器、0 DSP）**：利用 $5 \times 225{,}179{,}981{,}368{,}525 = 2^{50} + 1$，对全部 $x \le 10^{15}$ 证明：
+
+$$
+\left\lfloor \frac{x}{20} \right\rfloor = \left\lfloor \frac{\lfloor x / 4 \rfloor \times 225{,}179{,}981{,}368{,}525}{2^{50}} \right\rfloor
+$$
+
+2. **P0–P4 窄化 96 位与全 64 位证书白名单（对齐 `mir2hdl/src/cert.rs`）**：通过 `InputGuard` 将金额收束至 $x < 2^{44}$ 后，利用 $20 \times 14{,}073{,}748{,}835{,}533 = 2^{48} + 4$（`div20_narrow96_exact`）与 $25 \times 11{,}258{,}999{,}068{,}427 = 2^{48} + 19$（`div100_narrow96_exact`），外加覆盖全部 $x < 2^{64}$ 的 128 位证书（`div20_full_u64_exact`），实现零误差强度削弱。
+
+</details>
+
+<details>
+<summary><b>展开查看：五层技术架构图与完整仓库导览</b></summary>
 
 ```text
 法定成文规则（含明确数值门槛、顺位、期间、举证规则与但书条件）
@@ -112,9 +157,33 @@ $$
 - **工程手册与实操**：[100 步完整工程执行手册](docs/Rattle_FPGA_100_Steps_Manual.md) · [开发者交接手册与一键验收 Playbook](docs/Developer_Playbook_and_Audit_Trail.md)
 - **可审计基线与遥测**：[上游快照锁 `VENDOR_SNAPSHOT.lock`](VENDOR_SNAPSHOT.lock) · [实测遥测 JSON](docs/telemetry_report.json) · [实测遥测 CSV](docs/telemetry_report.csv)
 
+</details>
+
 ---
 
-## 五、快速复现与一键验收
+<a id="sec-guide"></a>
+## 五、按角色快速导览与 AI 助手上手
+
+### 按读者角色直达
+
+- **法学与合规研究者**：先阅读本文第一、二章理解问题与验证分工 → 运行 [`tools/vcd_to_legal_case.py`](tools/vcd_to_legal_case.py) 体验从波形自动生成的中文《法学案例审查报告》→ 查阅 [TCB 与可信边界白皮书](docs/TCB_Verification_Certificate_Whitepaper.md)。
+- **形式化验证研究者**：直接检视 [`specs_antt/src/FullStackProofs.antt`](specs_antt/src/FullStackProofs.antt)、[`specs_antt/src/MirLoweringLemmas.antt`](specs_antt/src/MirLoweringLemmas.antt) 与零黑盒公理的 [`lean_bridge/RattleLegalBridge/FullStackProofs.lean`](lean_bridge/RattleLegalBridge/FullStackProofs.lean)。
+- **FPGA 与编译器工程师**：直接查阅 [`mir2hdl/`](mir2hdl/) v0.4.0 编译器源码、9 核 [`rtl/`](rtl/)、[`sim/equiv_check.sby`](sim/equiv_check.sby) 以及 [P0–P4 深度演进施工文档](docs/deep_dive_engineering_roadmap.md)。
+
+### 用 AI 助手快速上手 / 扩展新法条
+
+如果你希望让支持读取本地仓库的 AI 编程助手带你复现实验或试着新增一条确定性法条硬件核，可以把下面三句话直接发给它：
+
+```text
+请先阅读仓库根目录的 AGENTS.md 和 docs/Developer_Playbook_and_Audit_Trail.md，严格遵守 Contract-First 红线（不得弱化 ensures、不得引入 extern 或 admit/sorry/axiom）。
+结合 README 与 docs/deep_dive_engineering_roadmap.md，先帮我跑通 python3 tools/ci_gates.py 和 bash tools/check_antt.sh，再演示如何用 tools/vcd_to_legal_case.py 解码一份波形案例报告。
+如需修改或新增确定性规则，请先修改 .antt 规格并通过证明，需要我做法律边界判断时先停下来确认。
+```
+
+---
+
+<a id="sec-quickstart"></a>
+## 六、快速复现与一键验收
 
 ### 运行环境要求
 
@@ -167,7 +236,10 @@ bash tools/test_hot_update.sh
 
 ---
 
-## 六、可信计算基（TCB）与免责声明
+<a id="sec-tcb"></a>
+## 七、可信计算基（TCB）边界、许可协议与学术引用
+
+### 可信计算基（TCB）与免责声明
 
 本项目坚持工程诚实原则，**绝不宣称“100% 绝对无 Bug”**，完整可信边界披露如下（详见 [白皮书](docs/TCB_Verification_Certificate_Whitepaper.md)）：
 
@@ -175,10 +247,6 @@ bash tools/test_hot_update.sh
 2. **工具链与双轨现状**：上游 `anthropics/rattle` 处于 Apache-2.0 Research Preview 状态（官方源码全量自举需 $\ge 32$ GiB RAM）；本仓库已在实机编译 `AnTT` 检查器完成 200/200 无缓存证明，并同步提供零黑盒公理的 Lean 4 规格桥与独立 EDA 求解器（`SymbiYosys`、`Z3`、`Yosys-ABC`、`Verilator`）交叉复核。
 3. **物理与外围层兜底**：物理 FPGA 硅片、综合布局布线工具及外围 PCIe/AXI 传输层属于受控 TCB，系统通过全宽物理 `InputGuard`、8-bit 帧奇偶与域上界双重硬件 Fail-Safe、TMR 三模冗余单粒子翻转自愈、上电 BIST 门锁与 x86-64 参考核毫秒级热降级实现纵深防御。
 4. **法律免责声明**：本仓库全部代码、形式化模型与技术报告仅用于计算法学研究、形式化验证方法探索与硬件工程教学，**不构成任何具体案件、合规审计、税务申报或司法裁判的正式法律意见**。
-
----
-
-## 七、许可协议与学术引用
 
 ### 许可协议
 
