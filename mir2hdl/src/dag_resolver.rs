@@ -4,6 +4,7 @@
 //!
 //! Combines:
 //! - Phase 1: Physical full-width `InputGuard` + interior contract bitwidth narrowing (`narrowing.rs`)
+//! - Phase 1: Recursive unsigned expression ranges with proved arithmetic and division widths
 //! - Phase 1: Granlund-Montgomery constant division certificate whitelist (`cert.rs`)
 //! - Phase 2: Cross-clause CSE comparator deduplication (`cse_tmr.rs`)
 //! - Phase 2: Static Priority DAG cycle detection + One-Hot `unique case` MUX + `$onehot0` SVA
@@ -12,7 +13,7 @@
 use crate::cert::{lookup_verified_div_cert, CertError, DivConstCert};
 use crate::cse_tmr::{emit_tmr_register_block_sv, extract_shared_comparators_cse};
 use crate::ir::{CodegenOptions, MirExpr, StaticDagModuleIr};
-use crate::narrowing::{plan_input_guards_and_narrowing, NarrowedSignal};
+use crate::narrowing::{minimal_unsigned_bits, plan_input_guards_and_narrowing, NarrowedSignal};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
@@ -24,6 +25,8 @@ pub enum DagError {
     InvalidDominatesMask { rule_index: usize, mask: u32 },
     InvalidInputPort { name: String, reason: String },
     UnknownPort(String),
+    InvalidExpression { reason: String },
+    DivisionDomainExceeded { declared_max: u64, proved_max: u64 },
     PriorityCycleDetected { cycle_nodes: Vec<usize> },
     CertFailure(CertError),
 }
@@ -34,8 +37,26 @@ impl From<CertError> for DagError {
     }
 }
 
-/// Validates structural invariants, input bounds, division certificates, and acyclicity
-/// of the static priority DAG. Rejects self-loops and arbitrary-length priority cycles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ExprRange {
+    min: u64,
+    max: u64,
+    width: u32,
+}
+
+impl ExprRange {
+    fn narrowed(min: u64, max: u64) -> Self {
+        Self {
+            min,
+            max,
+            width: minimal_unsigned_bits(max),
+        }
+    }
+}
+
+/// Validates structural invariants, input and expression bounds, division certificates,
+/// and acyclicity of the static priority DAG. Rejects unproved unsigned arithmetic,
+/// self-loops, and arbitrary-length priority cycles.
 pub fn validate_static_priority_dag(module: &StaticDagModuleIr) -> Result<(), DagError> {
     let n = module.rules.len();
     if n == 0 {
@@ -76,6 +97,11 @@ pub fn validate_static_priority_dag(module: &StaticDagModuleIr) -> Result<(), Da
     }
 
     let valid_mask: u32 = if n == 32 { u32::MAX } else { (1u32 << n) - 1 };
+    let port_ranges: HashMap<&str, ExprRange> = module
+        .inputs
+        .iter()
+        .map(|p| (p.name.as_str(), ExprRange::narrowed(p.min_val, p.max_val)))
+        .collect();
 
     for (i, rule) in module.rules.iter().enumerate() {
         if rule.index != i {
@@ -95,9 +121,9 @@ pub fn validate_static_priority_dag(module: &StaticDagModuleIr) -> Result<(), Da
                 cycle_nodes: vec![i],
             });
         }
-        validate_expr_ports_and_certs(&rule.activation_cond, &declared_ports)?;
+        analyze_expr(&rule.activation_cond, &port_ranges)?;
         if let Some(amt) = &rule.amount_expr {
-            validate_expr_ports_and_certs(amt, &declared_ports)?;
+            analyze_expr(amt, &port_ranges)?;
         }
     }
 
@@ -140,43 +166,101 @@ fn dfs_detect_cycle(
     Ok(())
 }
 
-fn validate_expr_ports_and_certs(
+fn analyze_expr(
     expr: &MirExpr,
-    declared_ports: &HashSet<&str>,
-) -> Result<(), DagError> {
+    port_ranges: &HashMap<&str, ExprRange>,
+) -> Result<ExprRange, DagError> {
     match expr {
-        MirExpr::Port(name) => {
-            if !declared_ports.contains(name.as_str()) {
-                return Err(DagError::UnknownPort(name.clone()));
+        MirExpr::Port(name) => port_ranges
+            .get(name.as_str())
+            .copied()
+            .ok_or_else(|| DagError::UnknownPort(name.clone())),
+        MirExpr::Const { width, value } => {
+            if *width == 0 || *width > 64 {
+                return Err(DagError::InvalidExpression {
+                    reason: format!("constant width {} out of valid range 1..=64", width),
+                });
             }
-            Ok(())
+            let width_max = if *width == 64 {
+                u64::MAX
+            } else {
+                (1u64 << *width) - 1
+            };
+            if *value > width_max {
+                return Err(DagError::InvalidExpression {
+                    reason: format!("constant value {} does not fit {} bits", value, width),
+                });
+            }
+            Ok(ExprRange { min: *value, max: *value, width: *width })
         }
-        MirExpr::Const { .. } => Ok(()),
-        MirExpr::Add(a, b)
-        | MirExpr::Sub(a, b)
-        | MirExpr::LogicAnd(a, b)
-        | MirExpr::LogicOr(a, b)
-        | MirExpr::Compare { lhs: a, rhs: b, .. } => {
-            validate_expr_ports_and_certs(a, declared_ports)?;
-            validate_expr_ports_and_certs(b, declared_ports)
+        MirExpr::Add(a, b) => {
+            let a = analyze_expr(a, port_ranges)?;
+            let b = analyze_expr(b, port_ranges)?;
+            let max = a.max.checked_add(b.max).ok_or_else(|| DagError::InvalidExpression {
+                reason: format!(
+                    "addition range overflows u64: {} + {} exceeds {}",
+                    a.max, b.max, u64::MAX
+                ),
+            })?;
+            Ok(ExprRange::narrowed(a.min + b.min, max))
         }
-        MirExpr::LogicNot(x) => validate_expr_ports_and_certs(x, declared_ports),
+        MirExpr::Sub(a, b) => {
+            let a = analyze_expr(a, port_ranges)?;
+            let b = analyze_expr(b, port_ranges)?;
+            if a.min < b.max {
+                return Err(DagError::InvalidExpression {
+                    reason: format!(
+                        "unsigned subtraction may borrow: lhs minimum {} is below rhs maximum {}",
+                        a.min, b.max
+                    ),
+                });
+            }
+            Ok(ExprRange::narrowed(a.min - b.max, a.max - b.min))
+        }
+        MirExpr::LogicAnd(a, b) | MirExpr::LogicOr(a, b) => {
+            analyze_expr(a, port_ranges)?;
+            analyze_expr(b, port_ranges)?;
+            Ok(ExprRange::narrowed(0, 1))
+        }
+        MirExpr::LogicNot(x) => {
+            analyze_expr(x, port_ranges)?;
+            Ok(ExprRange::narrowed(0, 1))
+        }
+        MirExpr::Compare { lhs, rhs, .. } => {
+            analyze_expr(lhs, port_ranges)?;
+            analyze_expr(rhs, port_ranges)?;
+            Ok(ExprRange::narrowed(0, 1))
+        }
         MirExpr::DivConst {
             dividend,
             divisor,
             domain_max,
         } => {
-            lookup_verified_div_cert(*divisor, *domain_max)?;
-            validate_expr_ports_and_certs(dividend, declared_ports)
+            let dividend = analyze_expr(dividend, port_ranges)?;
+            if dividend.max > *domain_max {
+                return Err(DagError::DivisionDomainExceeded {
+                    declared_max: *domain_max,
+                    proved_max: dividend.max,
+                });
+            }
+            lookup_verified_div_cert(*divisor, dividend.max)?;
+            Ok(ExprRange::narrowed(
+                dividend.min / *divisor,
+                dividend.max / *divisor,
+            ))
         }
         MirExpr::Mux {
             cond,
             when_true,
             when_false,
         } => {
-            validate_expr_ports_and_certs(cond, declared_ports)?;
-            validate_expr_ports_and_certs(when_true, declared_ports)?;
-            validate_expr_ports_and_certs(when_false, declared_ports)
+            analyze_expr(cond, port_ranges)?;
+            let when_true = analyze_expr(when_true, port_ranges)?;
+            let when_false = analyze_expr(when_false, port_ranges)?;
+            Ok(ExprRange::narrowed(
+                when_true.min.min(when_false.min),
+                when_true.max.max(when_false.max),
+            ))
         }
     }
 }
@@ -185,27 +269,8 @@ struct LoweredDivWire {
     wire_name: String,
     prod_name: String,
     dividend_sv: String,
+    quotient_width: u32,
     cert: DivConstCert,
-}
-
-fn infer_width(expr: &MirExpr, port_widths: &HashMap<&str, u32>) -> u32 {
-    match expr {
-        MirExpr::Port(name) => *port_widths.get(name.as_str()).unwrap_or(&64),
-        MirExpr::Const { width, .. } => *width,
-        MirExpr::LogicAnd(_, _)
-        | MirExpr::LogicOr(_, _)
-        | MirExpr::LogicNot(_)
-        | MirExpr::Compare { .. } => 1,
-        MirExpr::Add(a, b) | MirExpr::Sub(a, b) => {
-            infer_width(a, port_widths).max(infer_width(b, port_widths))
-        }
-        MirExpr::DivConst { .. } => 64,
-        MirExpr::Mux {
-            when_true,
-            when_false,
-            ..
-        } => infer_width(when_true, port_widths).max(infer_width(when_false, port_widths)),
-    }
 }
 
 fn cast_if_needed(sv: String, cur_w: u32, target_w: u32) -> String {
@@ -219,7 +284,7 @@ fn cast_if_needed(sv: String, cur_w: u32, target_w: u32) -> String {
 fn emit_mir_expr_sv(
     expr: &MirExpr,
     port_map: &HashMap<&str, &NarrowedSignal>,
-    port_widths: &HashMap<&str, u32>,
+    port_ranges: &HashMap<&str, ExprRange>,
     cse_map: &HashMap<MirExpr, String>,
     use_cse: bool,
     div_wires: &mut Vec<LoweredDivWire>,
@@ -234,62 +299,72 @@ fn emit_mir_expr_sv(
         MirExpr::Port(name) => Ok(port_map[name.as_str()].narrow_wire_name.clone()),
         MirExpr::Const { width, value } => Ok(format!("{}'d{}", width, value)),
         MirExpr::Add(a, b) => {
-            let wa = infer_width(a, port_widths);
-            let wb = infer_width(b, port_widths);
-            let w = wa.max(wb);
+            let wa = analyze_expr(a, port_ranges)?.width;
+            let wb = analyze_expr(b, port_ranges)?.width;
+            let result_w = analyze_expr(expr, port_ranges)?.width;
+            let operation_w = wa.max(wb).max(result_w);
             let sa = cast_if_needed(
-                emit_mir_expr_sv(a, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?,
+                emit_mir_expr_sv(a, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?,
                 wa,
-                w,
+                operation_w,
             );
             let sb = cast_if_needed(
-                emit_mir_expr_sv(b, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?,
+                emit_mir_expr_sv(b, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?,
                 wb,
-                w,
+                operation_w,
             );
-            Ok(format!("({} + {})", sa, sb))
+            Ok(cast_if_needed(
+                format!("({} + {})", sa, sb),
+                operation_w,
+                result_w,
+            ))
         }
         MirExpr::Sub(a, b) => {
-            let wa = infer_width(a, port_widths);
-            let wb = infer_width(b, port_widths);
-            let w = wa.max(wb);
+            let wa = analyze_expr(a, port_ranges)?.width;
+            let wb = analyze_expr(b, port_ranges)?.width;
+            let result_w = analyze_expr(expr, port_ranges)?.width;
+            let operation_w = wa.max(wb).max(result_w);
             let sa = cast_if_needed(
-                emit_mir_expr_sv(a, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?,
+                emit_mir_expr_sv(a, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?,
                 wa,
-                w,
+                operation_w,
             );
             let sb = cast_if_needed(
-                emit_mir_expr_sv(b, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?,
+                emit_mir_expr_sv(b, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?,
                 wb,
-                w,
+                operation_w,
             );
-            Ok(format!("({} - {})", sa, sb))
+            Ok(cast_if_needed(
+                format!("({} - {})", sa, sb),
+                operation_w,
+                result_w,
+            ))
         }
         MirExpr::LogicAnd(a, b) => {
-            let sa = emit_mir_expr_sv(a, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?;
-            let sb = emit_mir_expr_sv(b, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?;
+            let sa = emit_mir_expr_sv(a, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?;
+            let sb = emit_mir_expr_sv(b, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?;
             Ok(format!("({} && {})", sa, sb))
         }
         MirExpr::LogicOr(a, b) => {
-            let sa = emit_mir_expr_sv(a, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?;
-            let sb = emit_mir_expr_sv(b, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?;
+            let sa = emit_mir_expr_sv(a, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?;
+            let sb = emit_mir_expr_sv(b, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?;
             Ok(format!("({} || {})", sa, sb))
         }
         MirExpr::LogicNot(x) => {
-            let sx = emit_mir_expr_sv(x, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?;
+            let sx = emit_mir_expr_sv(x, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?;
             Ok(format!("(!{})", sx))
         }
         MirExpr::Compare { op, lhs, rhs } => {
-            let wl = infer_width(lhs, port_widths);
-            let wr = infer_width(rhs, port_widths);
+            let wl = analyze_expr(lhs, port_ranges)?.width;
+            let wr = analyze_expr(rhs, port_ranges)?.width;
             let w = wl.max(wr);
             let sl = cast_if_needed(
-                emit_mir_expr_sv(lhs, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?,
+                emit_mir_expr_sv(lhs, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?,
                 wl,
                 w,
             );
             let sr = cast_if_needed(
-                emit_mir_expr_sv(rhs, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?,
+                emit_mir_expr_sv(rhs, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?,
                 wr,
                 w,
             );
@@ -298,14 +373,16 @@ fn emit_mir_expr_sv(
         MirExpr::DivConst {
             dividend,
             divisor,
-            domain_max,
+            domain_max: _,
         } => {
             if let Some(existing) = div_cache.get(expr) {
                 return Ok(existing.clone());
             }
-            let cert = lookup_verified_div_cert(*divisor, *domain_max)?;
+            let dividend_range = analyze_expr(dividend, port_ranges)?;
+            let cert = lookup_verified_div_cert(*divisor, dividend_range.max)?;
+            let quotient_width = analyze_expr(expr, port_ranges)?.width;
             let dividend_sv =
-                emit_mir_expr_sv(dividend, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?;
+                emit_mir_expr_sv(dividend, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?;
             let idx = div_wires.len();
             let prod_name = format!("div_prod_{}", idx);
             let wire_name = format!("div_quot_{}", idx);
@@ -313,6 +390,7 @@ fn emit_mir_expr_sv(
                 wire_name: wire_name.clone(),
                 prod_name,
                 dividend_sv,
+                quotient_width,
                 cert,
             });
             div_cache.insert(expr.clone(), wire_name.clone());
@@ -323,17 +401,17 @@ fn emit_mir_expr_sv(
             when_true,
             when_false,
         } => {
-            let sc = emit_mir_expr_sv(cond, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?;
-            let wt = infer_width(when_true, port_widths);
-            let wf = infer_width(when_false, port_widths);
-            let w = wt.max(wf);
+            let sc = emit_mir_expr_sv(cond, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?;
+            let wt = analyze_expr(when_true, port_ranges)?.width;
+            let wf = analyze_expr(when_false, port_ranges)?.width;
+            let w = analyze_expr(expr, port_ranges)?.width;
             let st = cast_if_needed(
-                emit_mir_expr_sv(when_true, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?,
+                emit_mir_expr_sv(when_true, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?,
                 wt,
                 w,
             );
             let sf = cast_if_needed(
-                emit_mir_expr_sv(when_false, port_map, port_widths, cse_map, use_cse, div_wires, div_cache)?,
+                emit_mir_expr_sv(when_false, port_map, port_ranges, cse_map, use_cse, div_wires, div_cache)?,
                 wf,
                 w,
             );
@@ -429,9 +507,10 @@ pub fn emit_static_dag_sv(
         .iter()
         .map(|s| (s.port_name.as_str(), s))
         .collect();
-    let port_widths: HashMap<&str, u32> = narrowed
+    let port_ranges: HashMap<&str, ExprRange> = module
+        .inputs
         .iter()
-        .map(|s| (s.port_name.as_str(), s.internal_width))
+        .map(|p| (p.name.as_str(), ExprRange::narrowed(p.min_val, p.max_val)))
         .collect();
 
     let cse_plan = if opts.enable_cse {
@@ -452,7 +531,7 @@ pub fn emit_static_dag_sv(
         let sv = emit_mir_expr_sv(
             expr,
             &port_map,
-            &port_widths,
+            &port_ranges,
             &cse_plan.expr_to_wire,
             false,
             &mut div_wires,
@@ -468,7 +547,7 @@ pub fn emit_static_dag_sv(
         let cond_sv = emit_mir_expr_sv(
             &r.activation_cond,
             &port_map,
-            &port_widths,
+            &port_ranges,
             &cse_plan.expr_to_wire,
             opts.enable_cse,
             &mut div_wires,
@@ -478,11 +557,11 @@ pub fn emit_static_dag_sv(
 
         let amt_sv = match &r.amount_expr {
             Some(e) => {
-                let w = infer_width(e, &port_widths);
+                let w = analyze_expr(e, &port_ranges)?.width;
                 let s = emit_mir_expr_sv(
                     e,
                     &port_map,
-                    &port_widths,
+                    &port_ranges,
                     &cse_plan.expr_to_wire,
                     opts.enable_cse,
                     &mut div_wires,
@@ -635,8 +714,12 @@ pub fn emit_static_dag_sv(
             .unwrap();
             writeln!(
                 out,
-                "  wire [63:0] {} = 64'({} >> {});",
-                dw.wire_name, dw.prod_name, dw.cert.postshift
+                "  wire [{}:0] {} = {}'({} >> {});",
+                dw.quotient_width - 1,
+                dw.wire_name,
+                dw.quotient_width,
+                dw.prod_name,
+                dw.cert.postshift
             )
             .unwrap();
         }

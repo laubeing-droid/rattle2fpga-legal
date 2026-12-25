@@ -286,12 +286,102 @@ mod tests {
         bad_div.rules[3].amount_expr = Some(MirExpr::DivConst {
             dividend: Box::new(MirExpr::Port("amount_cents".into())),
             divisor: 13,
-            domain_max: 1000,
+            domain_max: 10_000_000_000_000,
         });
         assert!(matches!(
             emit_static_dag_sv(&bad_div, CodegenOptions::default()),
             Err(DagError::CertFailure(CertError::UncertifiedDivisor { divisor: 13, .. }))
         ));
+    }
+
+    #[test]
+    fn dag_range_analysis_preserves_carry_and_rejects_unproved_arithmetic() {
+        let mut carry = canonical_dag_verdict_ir(10_000_000, 30);
+        carry.rules[4].activation_cond = MirExpr::Compare {
+            op: CmpOp::Ge,
+            lhs: Box::new(MirExpr::Add(
+                Box::new(MirExpr::Port("amount_cents".into())),
+                Box::new(MirExpr::Port("amount_cents".into())),
+            )),
+            rhs: Box::new(MirExpr::Const {
+                width: 45,
+                value: 15_000_000_000_000,
+            }),
+        };
+        let carry_sv = emit_static_dag_sv(
+            &carry,
+            CodegenOptions {
+                enable_cse: false,
+                fault_tolerant_tmr: false,
+            },
+        )
+        .expect("proved x+x range must retain its carry bit");
+        assert!(carry_sv.contains(
+            "(45'(amount_cents_narrow) + 45'(amount_cents_narrow))"
+        ));
+
+        let mut overflow = canonical_dag_verdict_ir(10_000_000, 30);
+        overflow.inputs[2].max_val = u64::MAX;
+        overflow.rules[0].activation_cond = MirExpr::Add(
+            Box::new(MirExpr::Port("amount_cents".into())),
+            Box::new(MirExpr::Const { width: 1, value: 1 }),
+        );
+        assert!(matches!(
+            validate_static_priority_dag(&overflow),
+            Err(DagError::InvalidExpression { .. })
+        ));
+
+        let mut underflow = canonical_dag_verdict_ir(10_000_000, 30);
+        underflow.rules[3].amount_expr = Some(MirExpr::Sub(
+            Box::new(MirExpr::Port("amount_cents".into())),
+            Box::new(MirExpr::Const {
+                width: 7,
+                value: 100,
+            }),
+        ));
+        assert!(matches!(
+            validate_static_priority_dag(&underflow),
+            Err(DagError::InvalidExpression { .. })
+        ));
+
+        underflow.inputs[2].min_val = 100;
+        let sub_sv = emit_static_dag_sv(&underflow, CodegenOptions::default())
+            .expect("subtraction with a proved no-borrow range must remain supported");
+        assert!(sub_sv.contains("(amount_cents_narrow - 44'(7'd100))"));
+    }
+
+    #[test]
+    fn dag_division_uses_proved_dividend_range() {
+        let mut understated = canonical_dag_verdict_ir(10_000_000, 30);
+        understated.inputs[2].max_val = u64::MAX;
+        assert!(matches!(
+            emit_static_dag_sv(&understated, CodegenOptions::default()),
+            Err(DagError::DivisionDomainExceeded {
+                declared_max: 10_000_000_000_000,
+                proved_max: u64::MAX,
+            })
+        ));
+
+        if let Some(MirExpr::DivConst { domain_max, .. }) =
+            &mut understated.rules[3].amount_expr
+        {
+            *domain_max = u64::MAX;
+        }
+        let full_sv = emit_static_dag_sv(&understated, CodegenOptions::default())
+            .expect("a proved full-u64 /20 dividend must use its covering certificate");
+        assert!(full_sv.contains("SpecsAnTT.MirLoweringLemmas.div20_full_u64_exact"));
+        assert!(full_sv.contains("wire [127:0] div_prod_0"));
+
+        let mut overstated = canonical_dag_verdict_ir(10_000_000, 30);
+        if let Some(MirExpr::DivConst { domain_max, .. }) =
+            &mut overstated.rules[3].amount_expr
+        {
+            *domain_max = u64::MAX;
+        }
+        let narrow_sv = emit_static_dag_sv(&overstated, CodegenOptions::default())
+            .expect("an overstated annotation must not prevent a proved narrow certificate");
+        assert!(narrow_sv.contains("SpecsAnTT.MirLoweringLemmas.div20_narrow96_exact"));
+        assert!(!narrow_sv.contains("SpecsAnTT.MirLoweringLemmas.div20_full_u64_exact"));
     }
 
     #[test]
