@@ -108,7 +108,7 @@ module tb_fullstack_parity;
   // -------------------------------------------------------------------------
   // 4. P2/P4 pro_rata3_hamilton_core
   // -------------------------------------------------------------------------
-  logic        pr_sv, pr_sr, pr_mv, pr_ham, pr_rej;
+  logic        pr_sv, pr_sr, pr_mv, pr_rej;
   logic [63:0] pr_pool, pr_c0, pr_c1, pr_c2, pr_p0, pr_p1, pr_p2, pr_dust, pr_surp;
   pro_rata3_hamilton_core u_pr (
     .clk              (clk),
@@ -119,7 +119,6 @@ module tb_fullstack_parity;
     .s_claim0         (pr_c0),
     .s_claim1         (pr_c1),
     .s_claim2         (pr_c2),
-    .s_hamilton_auth  (pr_ham),
     .m_valid          (pr_mv),
     .m_ready          (1'b1),
     .m_input_rejected (pr_rej),
@@ -130,27 +129,39 @@ module tb_fullstack_parity;
     .m_surplus        (pr_surp)
   );
 
+  logic pr_auth_sr, pr_auth_mv, pr_auth_rej;
+  logic [63:0] pr_auth_p0, pr_auth_p1, pr_auth_p2, pr_auth_dust, pr_auth_surp;
+  pro_rata3_hamilton_core #(.HAMILTON_AUTHORIZED(1'b1)) u_pr_authorized (
+    .clk(clk), .rst_n(rst_n), .s_valid(pr_sv), .s_ready(pr_auth_sr),
+    .s_pool(pr_pool), .s_claim0(pr_c0), .s_claim1(pr_c1), .s_claim2(pr_c2),
+    .m_valid(pr_auth_mv), .m_ready(1'b1), .m_input_rejected(pr_auth_rej),
+    .m_payout0(pr_auth_p0), .m_payout1(pr_auth_p1), .m_payout2(pr_auth_p2),
+    .m_rounding_dust(pr_auth_dust), .m_surplus(pr_auth_surp)
+  );
+
   // -------------------------------------------------------------------------
   // 5. P3 ctd_slot_fsm
   // -------------------------------------------------------------------------
-  logic            ctd_sv, ctd_sr, ctd_mv, ctd_be, ctd_dup;
+  logic            ctd_sv, ctd_sr, ctd_mv, ctd_be, ctd_dup, ctd_authorized, ctd_bank;
   logic [1:0]      ctd_slot;
   logic [31:0]     ctd_uid, ctd_day, ctd_seq;
   logic [1:0]      ctd_kind;
   verdict_status_e ctd_st;
   ctd_phase_e      ctd_ph;
   ctd_slot_fsm #(
-    .NUM_SLOTS              (4),
-    .ADDR_BITS              (2),
-    .MAX_ACTIVE_OBLIGATIONS (2)
+    .NUM_SLOTS              (8),
+    .ADDR_BITS              (3),
+    .MAX_ACTIVE_OBLIGATIONS (4)
   ) u_ctd (
     .clk                 (clk),
     .rst_n               (rst_n),
     .s_valid             (ctd_sv),
     .s_ready             (ctd_sr),
-    .s_slot_id           (ctd_slot),
-    .s_obligation_uid    (ctd_uid),
-    .s_event_kind        (ctd_kind),
+    .ingress_event_authorized (ctd_authorized),
+    .ingress_bank        (ctd_bank),
+    .ingress_slot_id     (ctd_slot),
+    .ingress_obligation_uid (ctd_uid),
+    .ingress_event_kind  (ctd_kind),
     .s_event_day         (ctd_day),
     .s_cure_window_days  (16'd5),
     .s_event_seq         (ctd_seq),
@@ -166,7 +177,7 @@ module tb_fullstack_parity;
   // 6. P4 ownership_penetration4_core
   // -------------------------------------------------------------------------
   logic            own_sv, own_sr, own_mv, own_cyc;
-  logic [15:0]     own_adj, own_tot;
+  logic [15:0]     own_adj, own_tot, own_bps2;
   verdict_status_e own_st;
   modality_e       own_mod;
   logic [3:0]      own_mask;
@@ -178,10 +189,9 @@ module tb_fullstack_parity;
     .s_ctrl_adj16     (own_adj),
     .s_bps0           (16'd200),
     .s_bps1           (16'd150),
-    .s_bps2           (16'd200),
+    .s_bps2           (own_bps2),
     .s_bps3           (16'd9000),
     .s_root_entity    (2'd0),
-    .s_threshold_bps  (16'd500),
     .m_valid          (own_mv),
     .m_ready          (1'b1),
     .m_status         (own_st),
@@ -228,9 +238,10 @@ module tb_fullstack_parity;
     dag_disc = 1'b0; dag_amt = 64'd0; dag_delay = 64'd0; dag_inj_cyc = 1'b0;
     cfg_wr = 1'b0; cfg_t0 = 64'd0; cfg_t1 = 64'd0;
     bb_sv = 1'b0; bb_ev = EV_NEITHER; bb_stage = 8'd0; bb_ev_day = 32'd0; bb_eval_day = 32'd0;
-    pr_sv = 1'b0; pr_pool = 64'd0; pr_c0 = 64'd0; pr_c1 = 64'd0; pr_c2 = 64'd0; pr_ham = 1'b0;
+    pr_sv = 1'b0; pr_pool = 64'd0; pr_c0 = 64'd0; pr_c1 = 64'd0; pr_c2 = 64'd0;
+    ctd_authorized = 1'b1; ctd_bank = 1'b0;
     ctd_sv = 1'b0; ctd_slot = 2'd0; ctd_uid = 32'd0; ctd_kind = 2'd0; ctd_day = 32'd0; ctd_seq = 32'd0;
-    own_sv = 1'b0; own_adj = 16'd0;
+    own_sv = 1'b0; own_adj = 16'd0; own_bps2 = 16'd200;
     rob_sv = 1'b0; rob_seu_en = 1'b0; rob_epoch = 64'd0; rob_complex = 1'b0; rob_amt = 64'd0;
 
     repeat (3) @(posedge clk);
@@ -238,7 +249,7 @@ module tb_fullstack_parity;
     rst_n = 1'b1;
     @(posedge clk); #1;
 
-    if (!pet_sr || !dag_sr || !bb_sr || !pr_sr || !ctd_sr || !own_sr || !rob_sr)
+    if (!pet_sr || !dag_sr || !bb_sr || !pr_sr || !pr_auth_sr || !ctd_sr || !own_sr || !rob_sr)
       $fatal(1, "One or more cores failed to assert s_ready after reset");
 
     // -----------------------------------------------------------------------
@@ -346,19 +357,14 @@ module tb_fullstack_parity;
     pr_c0   = 64'd100;
     pr_c1   = 64'd100;
     pr_c2   = 64'd100;
-    pr_ham  = 1'b0;
     pr_sv   = 1'b1;
     @(posedge clk); #1;
     if (!pr_mv || pr_rej || pr_p0 !== 64'd33 || pr_p1 !== 64'd33 || pr_p2 !== 64'd33 ||
         pr_dust !== 64'd1 || pr_surp !== 64'd0)
       $fatal(1, "P2 Base pro-rata dust mismatch");
 
-    @(negedge clk);
-    pr_ham = 1'b1;
-    pr_sv  = 1'b1;
-    @(posedge clk); #1;
-    if (!pr_mv || pr_rej || pr_p0 !== 64'd34 || pr_p1 !== 64'd33 || pr_p2 !== 64'd33 ||
-        pr_dust !== 64'd0 || pr_surp !== 64'd0)
+    if (!pr_auth_mv || pr_auth_rej || pr_auth_p0 !== 64'd34 || pr_auth_p1 !== 64'd33 ||
+        pr_auth_p2 !== 64'd33 || pr_auth_dust !== 64'd0 || pr_auth_surp !== 64'd0)
       $fatal(1, "P4 Hamilton pro-rata remainder ranking mismatch");
     @(negedge clk);
     pr_sv = 1'b0;
@@ -401,6 +407,17 @@ module tb_fullstack_parity;
     if (!ctd_mv || ctd_st !== STATUS_CAPACITY_EXCEEDED)
       $fatal(1, "P3 CTD failed to reject capacity overflow");
     @(negedge clk);
+    ctd_bank = 1'b1;
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_UNIQUE || ctd_ph !== CTD_CURE_PENDING)
+      $fatal(1, "CTD reserved bank capacity mismatch");
+
+    @(negedge clk); ctd_authorized = 1'b0;
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_INPUT_REJECTED || ctd_ph !== CTD_PRIMARY_PENDING || ctd_be || ctd_dup)
+      $fatal(1, "CTD unauthorized ingress must return neutral rejection");
+
+    @(negedge clk);
     ctd_sv = 1'b0;
 
     // -----------------------------------------------------------------------
@@ -413,6 +430,14 @@ module tb_fullstack_parity;
     if (!own_mv || own_st !== STATUS_UNIQUE || own_mod !== MOD_OBLIGATED ||
         own_tot !== 16'd550 || own_mask !== 4'b0111 || !own_cyc)
       $fatal(1, "P4 Ownership penetration or cycle detection failed");
+    @(negedge clk); own_bps2 = 16'd149;
+    @(posedge clk); #1;
+    if (!own_mv || own_st !== STATUS_UNIQUE || own_mod !== MOD_PERMITTED || own_tot !== 16'd499)
+      $fatal(1, "P4 ownership immediately below the disclosure threshold");
+    @(negedge clk); own_bps2 = 16'd150;
+    @(posedge clk); #1;
+    if (!own_mv || own_st !== STATUS_UNIQUE || own_mod !== MOD_OBLIGATED || own_tot !== 16'd500)
+      $fatal(1, "P4 ownership exactly at the disclosure threshold");
     @(negedge clk);
     own_sv = 1'b0;
 

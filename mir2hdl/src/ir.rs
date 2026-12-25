@@ -357,7 +357,6 @@ pub mod legacy {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct MirModuleSpec {
         pub module_name: String,
-        pub spec_version_tag: String,
         pub pipeline_stages: usize,
         pub target_freq_mhz: u32,
         pub inputs: Vec<MirField>,
@@ -422,6 +421,29 @@ pub mod legacy {
         })
     }
 
+    pub const PILOT_AMOUNT_THRESHOLD: u64 = 10_000_000;
+    pub const PILOT_GRACE_DAYS: u32 = 30;
+    pub const PILOT_MAX_SAFE_AMOUNT: u64 = 1_000_000_000_000_000;
+
+    impl MirModuleSpec {
+        pub fn uses_frozen_pilot_policy(&self) -> bool {
+            *self == legal_engine_pilot_mir(
+                self.pipeline_stages,
+                PILOT_AMOUNT_THRESHOLD,
+                PILOT_GRACE_DAYS,
+                PILOT_MAX_SAFE_AMOUNT,
+            )
+        }
+
+        pub fn policy_label(&self) -> &'static str {
+            if self.uses_frozen_pilot_policy() {
+                "spec-v1.0-frozen"
+            } else {
+                "experimental-unapproved"
+            }
+        }
+    }
+
     /// Build the canonical legacy pilot MIR-HW specification corresponding to `crates/legal_engine/src/lib.rt`.
     pub fn legal_engine_pilot_mir(
         pipeline_stages: usize,
@@ -431,7 +453,6 @@ pub mod legacy {
     ) -> MirModuleSpec {
         MirModuleSpec {
             module_name: "legal_engine_core".to_string(),
-            spec_version_tag: "spec-v1.0-frozen".to_string(),
             pipeline_stages,
             target_freq_mhz: 100,
             inputs: vec![

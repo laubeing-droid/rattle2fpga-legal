@@ -11,7 +11,7 @@
 //! - Phase 4: Optional `--fault-tolerant=tmr` Triple Modular Redundancy majority-voter instrumentation
 
 use crate::cert::{lookup_verified_div_cert, CertError, DivConstCert};
-use crate::cse_tmr::{emit_tmr_register_block_sv, extract_shared_comparators_cse};
+use crate::cse_tmr::extract_shared_comparators_cse;
 use crate::ir::{CodegenOptions, MirExpr, StaticDagModuleIr};
 use crate::narrowing::{minimal_unsigned_bits, plan_input_guards_and_narrowing, NarrowedSignal};
 use std::collections::{HashMap, HashSet};
@@ -590,7 +590,16 @@ pub fn emit_static_dag_sv(
     .unwrap();
     writeln!(out, "`default_nettype none").unwrap();
     writeln!(out).unwrap();
-    writeln!(out, "module {} (", module.module_name).unwrap();
+    let lane_name = if opts.fault_tolerant_tmr {
+        format!("{}_lane", module.module_name)
+    } else {
+        module.module_name.clone()
+    };
+    if opts.fault_tolerant_tmr {
+        writeln!(out, "/* verilator lint_off DECLFILENAME */").unwrap();
+    }
+    writeln!(out, "module {lane_name} (").unwrap();
+    let ports_start = out.len();
     writeln!(out, "  input  wire         clk,").unwrap();
     writeln!(out, "  input  wire         rst_n,").unwrap();
     writeln!(out, "  input  wire         s_valid,").unwrap();
@@ -604,22 +613,19 @@ pub fn emit_static_dag_sv(
     }
     writeln!(out, "  output logic        m_valid,").unwrap();
     writeln!(out, "  input  wire         m_ready,").unwrap();
-    if opts.fault_tolerant_tmr {
-        writeln!(out, "  output legal_pkg::verdict_status_e m_status,").unwrap();
-        writeln!(out, "  output legal_pkg::modality_e       m_modality,").unwrap();
-        writeln!(out, "  output wire  [15:0] m_clause_id,").unwrap();
-        writeln!(out, "  output wire  [63:0] m_amount_cents,").unwrap();
-    } else {
-        writeln!(out, "  output legal_pkg::verdict_status_e m_status,").unwrap();
-        writeln!(out, "  output legal_pkg::modality_e       m_modality,").unwrap();
-        writeln!(out, "  output logic [15:0] m_clause_id,").unwrap();
-        writeln!(out, "  output logic [63:0] m_amount_cents,").unwrap();
-    }
+    writeln!(out, "  output legal_pkg::verdict_status_e m_status,").unwrap();
+    writeln!(out, "  output legal_pkg::modality_e       m_modality,").unwrap();
+    writeln!(out, "  output logic [15:0] m_clause_id,").unwrap();
+    writeln!(out, "  output logic [63:0] m_amount_cents,").unwrap();
     writeln!(out, "  output logic {}m_active_mask,", mask_range).unwrap();
     writeln!(out, "  output logic {}m_winner_mask,", mask_range).unwrap();
     writeln!(out, "  output logic [4:0]  m_summary5,").unwrap();
     writeln!(out, "  output wire         m_tmr_seu_fault").unwrap();
     writeln!(out, ");").unwrap();
+    let ports_end = out.len();
+    if opts.fault_tolerant_tmr {
+        writeln!(out, "/* verilator lint_on DECLFILENAME */").unwrap();
+    }
     writeln!(out).unwrap();
     writeln!(out, "  assign s_ready = !m_valid || m_ready;").unwrap();
     writeln!(out).unwrap();
@@ -841,120 +847,98 @@ pub fn emit_static_dag_sv(
     writeln!(out, "`endif").unwrap();
     writeln!(out).unwrap();
 
-    // 7. Output register stage (standard or TMR majority-voted)
-    if opts.fault_tolerant_tmr {
-        writeln!(
-            out,
-            "  // 7. Phase 4 Triple Modular Redundancy (TMR) majority-voted output registers"
-        )
-        .unwrap();
-        writeln!(out, "  wire [2:0]  m_status_voted;").unwrap();
-        writeln!(out, "  wire [2:0]  m_modality_voted;").unwrap();
-        writeln!(out, "  wire [15:0] m_clause_id_voted;").unwrap();
-        writeln!(out, "  wire [63:0] m_amount_voted;").unwrap();
-        writeln!(out).unwrap();
-        writeln!(
-            out,
-            "{}",
-            emit_tmr_register_block_sv("m_status_voted", 3, "3'd0", "3'(comb_status)")
-        )
-        .unwrap();
-        writeln!(out).unwrap();
-        writeln!(
-            out,
-            "{}",
-            emit_tmr_register_block_sv("m_modality_voted", 3, "3'd0", "3'(comb_modality)")
-        )
-        .unwrap();
-        writeln!(out).unwrap();
-        writeln!(
-            out,
-            "{}",
-            emit_tmr_register_block_sv("m_clause_id_voted", 16, "16'd0", "comb_clause_id")
-        )
-        .unwrap();
-        writeln!(out).unwrap();
-        writeln!(
-            out,
-            "{}",
-            emit_tmr_register_block_sv("m_amount_voted", 64, "64'd0", "comb_amount_cents")
-        )
-        .unwrap();
-        writeln!(out).unwrap();
-        writeln!(out, "  always_comb begin").unwrap();
-        writeln!(out, "    case (m_status_voted)").unwrap();
-        writeln!(out, "      3'd0:    m_status = legal_pkg::STATUS_NO_RULE;").unwrap();
-        writeln!(out, "      3'd1:    m_status = legal_pkg::STATUS_UNIQUE;").unwrap();
-        writeln!(out, "      3'd2:    m_status = legal_pkg::STATUS_CONFLICT;").unwrap();
-        writeln!(out, "      3'd3:    m_status = legal_pkg::STATUS_PENDING_REVIEW;").unwrap();
-        writeln!(out, "      3'd4:    m_status = legal_pkg::STATUS_INPUT_REJECTED;").unwrap();
-        writeln!(out, "      3'd5:    m_status = legal_pkg::STATUS_CAPACITY_EXCEEDED;").unwrap();
-        writeln!(out, "      default: m_status = legal_pkg::STATUS_CONFLICT;").unwrap();
-        writeln!(out, "    endcase").unwrap();
-        writeln!(out, "    case (m_modality_voted)").unwrap();
-        writeln!(out, "      3'd1:    m_modality = legal_pkg::MOD_PERMITTED;").unwrap();
-        writeln!(out, "      3'd2:    m_modality = legal_pkg::MOD_OBLIGATED;").unwrap();
-        writeln!(out, "      3'd3:    m_modality = legal_pkg::MOD_PROHIBITED;").unwrap();
-        writeln!(out, "      3'd4:    m_modality = legal_pkg::MOD_EXEMPT;").unwrap();
-        writeln!(out, "      3'd5:    m_modality = legal_pkg::MOD_OUT_OF_SCOPE;").unwrap();
-        writeln!(out, "      default: m_modality = legal_pkg::MOD_NONE;").unwrap();
-        writeln!(out, "    endcase").unwrap();
-        writeln!(out, "  end").unwrap();
-        writeln!(out, "  assign m_clause_id    = m_clause_id_voted;").unwrap();
-        writeln!(out, "  assign m_amount_cents = m_amount_voted;").unwrap();
-        writeln!(
-            out,
-            "  assign m_tmr_seu_fault = m_status_voted_seu_detected || m_modality_voted_seu_detected || m_clause_id_voted_seu_detected || m_amount_voted_seu_detected;"
-        )
-        .unwrap();
-        writeln!(out).unwrap();
-        writeln!(out, "  always_ff @(posedge clk or negedge rst_n) begin").unwrap();
-        writeln!(out, "    if (!rst_n) begin").unwrap();
-        writeln!(out, "      m_valid       <= 1'b0;").unwrap();
-        writeln!(out, "      m_active_mask <= {}'d0;", n).unwrap();
-        writeln!(out, "      m_winner_mask <= {}'d0;", n).unwrap();
-        writeln!(out, "      m_summary5    <= 5'd0;").unwrap();
-        writeln!(out, "    end else if (s_ready) begin").unwrap();
-        writeln!(out, "      m_valid <= s_valid;").unwrap();
-        writeln!(out, "      if (s_valid) begin").unwrap();
-        writeln!(out, "        m_active_mask <= comb_active;").unwrap();
-        writeln!(out, "        m_winner_mask <= comb_winners;").unwrap();
-        writeln!(out, "        m_summary5    <= comb_summary5;").unwrap();
-        writeln!(out, "      end").unwrap();
-        writeln!(out, "    end").unwrap();
-        writeln!(out, "  end").unwrap();
-    } else {
-        writeln!(out, "  // 7. Standard latch-free registered output stage (valid-ready)").unwrap();
-        writeln!(out, "  assign m_tmr_seu_fault = 1'b0;").unwrap();
-        writeln!(out, "  always_ff @(posedge clk or negedge rst_n) begin").unwrap();
-        writeln!(out, "    if (!rst_n) begin").unwrap();
-        writeln!(out, "      m_valid        <= 1'b0;").unwrap();
-        writeln!(out, "      m_status       <= legal_pkg::STATUS_NO_RULE;").unwrap();
-        writeln!(out, "      m_modality     <= legal_pkg::MOD_NONE;").unwrap();
-        writeln!(out, "      m_clause_id    <= 16'd0;").unwrap();
-        writeln!(out, "      m_amount_cents <= 64'd0;").unwrap();
-        writeln!(out, "      m_active_mask  <= {}'d0;", n).unwrap();
-        writeln!(out, "      m_winner_mask  <= {}'d0;", n).unwrap();
-        writeln!(out, "      m_summary5     <= 5'd0;").unwrap();
-        writeln!(out, "    end else if (s_ready) begin").unwrap();
-        writeln!(out, "      m_valid <= s_valid;").unwrap();
-        writeln!(out, "      if (s_valid) begin").unwrap();
-        writeln!(out, "        m_status       <= comb_status;").unwrap();
-        writeln!(out, "        m_modality     <= comb_modality;").unwrap();
-        writeln!(out, "        m_clause_id    <= comb_clause_id;").unwrap();
-        writeln!(out, "        m_amount_cents <= comb_amount_cents;").unwrap();
-        writeln!(out, "        m_active_mask  <= comb_active;").unwrap();
-        writeln!(out, "        m_winner_mask  <= comb_winners;").unwrap();
-        writeln!(out, "        m_summary5     <= comb_summary5;").unwrap();
-        writeln!(out, "      end").unwrap();
-        writeln!(out, "    end").unwrap();
-        writeln!(out, "  end").unwrap();
-    }
+    writeln!(out, "  // 7. Standard latch-free registered output stage (valid-ready)").unwrap();
+    writeln!(out, "  assign m_tmr_seu_fault = 1'b0;").unwrap();
+    writeln!(out, "  always_ff @(posedge clk or negedge rst_n) begin").unwrap();
+    writeln!(out, "    if (!rst_n) begin").unwrap();
+    writeln!(out, "      m_valid        <= 1'b0;").unwrap();
+    writeln!(out, "      m_status       <= legal_pkg::STATUS_NO_RULE;").unwrap();
+    writeln!(out, "      m_modality     <= legal_pkg::MOD_NONE;").unwrap();
+    writeln!(out, "      m_clause_id    <= 16'd0;").unwrap();
+    writeln!(out, "      m_amount_cents <= 64'd0;").unwrap();
+    writeln!(out, "      m_active_mask  <= {}'d0;", n).unwrap();
+    writeln!(out, "      m_winner_mask  <= {}'d0;", n).unwrap();
+    writeln!(out, "      m_summary5     <= 5'd0;").unwrap();
+    writeln!(out, "    end else if (s_ready) begin").unwrap();
+    writeln!(out, "      m_valid <= s_valid;").unwrap();
+    writeln!(out, "      if (s_valid) begin").unwrap();
+    writeln!(out, "        m_status       <= comb_status;").unwrap();
+    writeln!(out, "        m_modality     <= comb_modality;").unwrap();
+    writeln!(out, "        m_clause_id    <= comb_clause_id;").unwrap();
+    writeln!(out, "        m_amount_cents <= comb_amount_cents;").unwrap();
+    writeln!(out, "        m_active_mask  <= comb_active;").unwrap();
+    writeln!(out, "        m_winner_mask  <= comb_winners;").unwrap();
+    writeln!(out, "        m_summary5     <= comb_summary5;").unwrap();
+    writeln!(out, "      end").unwrap();
+    writeln!(out, "    end").unwrap();
+    writeln!(out, "  end").unwrap();
 
     writeln!(out).unwrap();
-    writeln!(out, "endmodule : {}", module.module_name).unwrap();
+    writeln!(out, "endmodule : {lane_name}").unwrap();
+    if opts.fault_tolerant_tmr {
+        let ports = out[ports_start..ports_end].to_owned();
+        emit_tmr_dag_wrapper(&mut out, module, &lane_name, &ports, &mask_range);
+    }
     writeln!(out).unwrap();
     writeln!(out, "`default_nettype wire").unwrap();
 
     Ok(out)
+}
+
+/// Instantiate the complete DAG on three independent lanes and select a matching result.
+fn emit_tmr_dag_wrapper(
+    out: &mut String,
+    module: &StaticDagModuleIr,
+    lane_name: &str,
+    ports: &str,
+    mask_range: &str,
+) {
+    let fields = [
+        ("s_ready", "wire", "1'b0"),
+        ("m_valid", "wire", "1'b0"),
+        ("m_status", "legal_pkg::verdict_status_e", "legal_pkg::STATUS_CONFLICT"),
+        ("m_modality", "legal_pkg::modality_e", "legal_pkg::MOD_NONE"),
+        ("m_clause_id", "wire [15:0]", "16'd0"),
+        ("m_amount_cents", "wire [63:0]", "64'd0"),
+        ("m_active_mask", "", "'0"),
+        ("m_winner_mask", "", "'0"),
+        ("m_summary5", "wire [4:0]", "5'd0"),
+    ];
+    writeln!(out, "\nmodule {} (", module.module_name).unwrap();
+    out.push_str(ports);
+    for (name, ty, _) in fields {
+        if ty.is_empty() {
+            writeln!(out, "  wire {mask_range}lane_{name} [0:2];").unwrap();
+        } else {
+            writeln!(out, "  {ty} lane_{name} [0:2];").unwrap();
+        }
+    }
+    let width = 93 + 2 * module.rules.len();
+    writeln!(out, "  wire [{}:0] lane_result [0:2];", width - 1).unwrap();
+    out.push_str("  wire unused_lane_fault [0:2];\n\n");
+    out.push_str("  for (genvar lane = 0; lane < 3; lane = lane + 1) begin : replica\n");
+    out.push_str("`ifndef FORMAL\n    (* keep = \"true\", keep_hierarchy = \"yes\", dont_touch = \"true\" *)\n`endif\n");
+    writeln!(out, "    {lane_name} u_lane (").unwrap();
+    out.push_str("      .clk(clk), .rst_n(rst_n), .s_valid(s_valid), .m_ready(m_ready),\n");
+    for input in &module.inputs {
+        writeln!(out, "      .s_{0}(s_{0}),", input.name).unwrap();
+    }
+    for (name, _, _) in fields {
+        writeln!(out, "      .{name}(lane_{name}[lane]),").unwrap();
+    }
+    out.push_str("      .m_tmr_seu_fault(unused_lane_fault[lane])\n    );\n");
+    let bundle = fields.map(|(name, _, _)| format!("lane_{name}[lane]")).join(", ");
+    writeln!(out, "    assign lane_result[lane] = {{{bundle}}};").unwrap();
+    out.push_str("  end\n\n");
+
+    out.push_str("  wire matches01 = lane_result[0] == lane_result[1];\n");
+    out.push_str("  wire matches02 = lane_result[0] == lane_result[2];\n");
+    out.push_str("  wire matches12 = lane_result[1] == lane_result[2];\n");
+    out.push_str("  wire choose1 = matches12 || matches01;\n");
+    out.push_str("  wire choose2 = !choose1 && matches02;\n");
+    for (name, _, fallback) in fields {
+        writeln!(out, "  assign {name} = choose1 ? lane_{name}[1] : choose2 ? lane_{name}[2] : {fallback};").unwrap();
+    }
+    out.push_str("  assign m_tmr_seu_fault = !(matches01 && matches02 && matches12);\n");
+    writeln!(out, "endmodule : {}", module.module_name).unwrap();
 }

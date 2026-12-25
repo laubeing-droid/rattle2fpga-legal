@@ -44,10 +44,17 @@ pub enum HostGuardError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuditTrailRecord {
     pub frame_seq: u64,
-    pub spec_hash_prefix: u64,
-    pub bitstream_hash_prefix: u64,
     pub verdict: VerdictFrame,
-    pub used_x86_fallback: bool,
+    pub device_result: DeviceComparison,
+}
+
+/// Comparison with the current host reference verdict. Device identity is unverified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceComparison {
+    Unavailable,
+    Fault,
+    Mismatch,
+    MatchesReference,
 }
 
 /// Host-side runtime precondition guard enforcing Rattle's `requires { amount_cents <= MAX_SAFE_AMOUNT }`.
@@ -135,27 +142,22 @@ pub const fn compute_fact_parity8(f: &FactFrame) -> u8 {
     b0 ^ a_fold ^ d_fold ^ 0xA5
 }
 
-/// Fail-safe adjudication entry point (Step 092): validates host requires-guard,
-/// uses FPGA result if healthy, or transparently falls back to verified x86 kernel on hw_fault.
+/// Adjudicate current facts with the x86 reference and compare an optional FPGA reply.
+/// The reply is diagnostic until the deployment provides an authenticated device channel.
 pub fn adjudicate_with_failsafe(
     frame_seq: u64,
     f: &FactFrame,
     fpga_result: Option<(VerdictFrame, bool)>,
-    spec_hash_prefix: u64,
-    bitstream_hash_prefix: u64,
 ) -> Result<AuditTrailRecord, HostGuardError> {
     validate_host_requires(f)?;
-    let (verdict, used_x86_fallback) = match fpga_result {
-        Some((v, false)) => (v, false),
-        _ => (evaluate_legal_frame(f), true),
+    let verdict = evaluate_legal_frame(f);
+    let device_result = match fpga_result {
+        None => DeviceComparison::Unavailable,
+        Some((_, true)) => DeviceComparison::Fault,
+        Some((v, false)) if v == verdict => DeviceComparison::MatchesReference,
+        Some((_, false)) => DeviceComparison::Mismatch,
     };
-    Ok(AuditTrailRecord {
-        frame_seq,
-        spec_hash_prefix,
-        bitstream_hash_prefix,
-        verdict,
-        used_x86_fallback,
-    })
+    Ok(AuditTrailRecord { frame_seq, verdict, device_result })
 }
 
 /// Deterministic SplitMix64 PRNG for multi-shard parallel parity simulation (Step 073).
@@ -286,10 +288,20 @@ mod tests {
             clause_id: 0,
             penalty_surcharge_cents: 0,
         };
-        let rec = adjudicate_with_failsafe(42, &f, Some((corrupt_fpga, true)), 0x1111, 0x2222).unwrap();
-        assert!(rec.used_x86_fallback);
+        let rec = adjudicate_with_failsafe(42, &f, Some((corrupt_fpga, true))).unwrap();
+        assert_eq!(rec.device_result, DeviceComparison::Fault);
         assert_eq!(rec.verdict.modality_code, MOD_PROHIBITED);
         assert_eq!(rec.verdict.clause_id, 205);
         assert_eq!(rec.verdict.penalty_surcharge_cents, 1_000_000);
+
+        for (reply, expected) in [
+            (Some((corrupt_fpga, false)), DeviceComparison::Mismatch),
+            (Some((rec.verdict, false)), DeviceComparison::MatchesReference),
+            (None, DeviceComparison::Unavailable),
+        ] {
+            let compared = adjudicate_with_failsafe(43, &f, reply).unwrap();
+            assert_eq!(compared.verdict, rec.verdict);
+            assert_eq!(compared.device_result, expected);
+        }
     }
 }

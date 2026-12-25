@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LicenseRef-MITNC-1.1
-# Two symbolic slots exercise collision, capacity, writeback, and RAW forwarding.
+# Two banks with two slots each exercise independent capacity, admission, and RAW forwarding.
 [tasks]
 prove
 cover
@@ -14,8 +14,8 @@ cover: depth 8
 smtbmc --unroll --nopresat z3
 
 [script]
-read -formal legal_pkg.sv ctd_slot_fsm.sv
-hierarchy -top ctd_slot_fsm -chparam NUM_SLOTS 2 -chparam ADDR_BITS 1 -chparam MAX_ACTIVE_OBLIGATIONS 1
+read_verilog -sv -formal -noautowire legal_pkg.sv ctd_slot_fsm.sv
+hierarchy -top ctd_slot_fsm -chparam NUM_SLOTS 4 -chparam ADDR_BITS 2 -chparam MAX_ACTIVE_OBLIGATIONS 2
 prep -top ctd_slot_fsm -flatten
 async2sync
 
