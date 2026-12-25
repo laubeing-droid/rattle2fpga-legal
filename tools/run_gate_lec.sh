@@ -3,15 +3,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
+cd -- "${1:-$ROOT/rtl_out}"
 
 echo "=== Running Yosys RTL vs Synthesized LUT4 Gate-Level LEC on legal_engine_core ==="
 yosys -p "
-read_verilog -sv rtl_out/legal_engine_core.sv
+read_verilog -sv -noautowire legal_engine_core.sv
 prep -top legal_engine_core
 design -stash gold
 
-read_verilog -sv rtl_out/legal_engine_core.sv
+read_verilog -sv -noautowire legal_engine_core.sv
 synth -top legal_engine_core -lut 4
 design -stash gate
 

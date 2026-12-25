@@ -77,7 +77,9 @@ jobs:
       - name: Bind the checked proofs to a routed BIST-locked ECP5 release
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends yosys nextpnr-ecp5 fpga-trellis
+          sudo apt-get install -y --no-install-recommends yosys nextpnr-ecp5 fpga-trellis verilator z3
+          bash env/install_pinned_tool.sh VENDOR_SNAPSHOT.lock sby "$HOME/.local"
+          export PATH="$HOME/.local/bin:$PATH"
           source VENDOR_SNAPSHOT.lock
           rustup toolchain install "$RUST_STABLE_TOOLCHAIN" --profile minimal
           rustup override set "$RUST_STABLE_TOOLCHAIN"

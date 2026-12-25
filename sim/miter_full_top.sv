@@ -62,7 +62,7 @@ module miter_full_top (
 `ifndef MODE_CT_ONLY
 `ifndef MODE_TMR_ONLY
   wire        pet_s_ready, pet_m_valid, pet_must;
-  wire [63:0] pet_rem_unused;
+  wire [63:0] pet_rem;
   petition2_core u_pet (
     .clk             (clk),
     .rst_n           (rst_n),
@@ -74,7 +74,7 @@ module miter_full_top (
     .m_valid         (pet_m_valid),
     .m_ready         (m_ready),
     .m_must_petition (pet_must),
-    .m_rem_assets    (pet_rem_unused)
+    .m_rem_assets    (pet_rem)
   );
 `endif
 `endif
@@ -160,6 +160,7 @@ module miter_full_top (
     .s_fee0                (s_fee0_a),
     .s_fee1                (s_fee1_a),
     .ref_must_petition     (ref_must),
+    .ref_rem_assets        (ref_rem),
     .s_ev_jurisdiction     (s_ev_j_a),
     .s_ev_exemption        (s_ev_e_a),
     .s_has_discretion_flag (s_disc_a),
@@ -175,6 +176,8 @@ module miter_full_top (
   );
 
   logic                       exp_must, exp_valid;
+  wire [63:0]                 ref_rem;
+  logic [63:0]                exp_rem;
   wire                        exp_ready = !exp_valid || m_ready;
   wire [4:0]                  ref_active, ref_winner;
   logic [4:0]                 exp_active, exp_winner;
@@ -187,6 +190,7 @@ module miter_full_top (
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       exp_must <= 1'b0;
+      exp_rem <= 64'd0;
       exp_valid <= 1'b0;
       exp_active <= 5'd0;
       exp_winner <= 5'd0;
@@ -199,6 +203,7 @@ module miter_full_top (
       exp_valid <= s_valid;
       if (s_valid) begin
         exp_must <= ref_must;
+        exp_rem <= ref_rem;
         exp_active <= ref_active;
         exp_winner <= ref_winner;
         exp_st  <= ref_st;
@@ -300,7 +305,7 @@ module miter_full_top (
       assert (pet_s_ready == exp_ready && pet_m_valid == exp_valid);
       assert (dag_s_ready_a == exp_ready && dag_m_valid_a == exp_valid);
       if (exp_valid) begin
-        assert (pet_must == exp_must);
+        assert (pet_must == exp_must && pet_rem == exp_rem);
       end
       if (exp_valid) begin
         assert (dag_st_a == exp_st && dag_mod_a == exp_mod && dag_cid_a == exp_cid);

@@ -35,7 +35,7 @@
 | **L2 证明检查器内核** | `AnTT`（从上游源码编译）+ Lean 4 规格桥 | **属于 TCB** | 严禁 `admit`/`sorry`/`axiom`/`_native.bv_decide`；强制 `--no-cache` 独立复检（200/200）；RTL 层由独立 `SymbiYosys + Z3 + Yosys-ABC` 二次交叉验证 |
 | **L3 编译器前端与双轨对齐** | `crates/legal_engine/src/lib.rt`（原生 Rattle 全量自举需 ≥32 GiB RAM） | **当前云端 VM 采用双轨验证** | 严格遵循上游 Bazel + `.rt` 语法；以 `crates/legal_ref_x86` 与 125,000 帧差分 Fuzzer 执行双栈对账；在 ≥32 GiB 节点零重构即可闭合原生 `MirFile` 链 |
 | **L4 硬件降级与物理综合** | `mir2hdl` v0.4.0 + `Yosys` + `nextpnr-ecp5` / `Vivado` | **由异构 Miter、组合定理桥与门级 LEC 闭合** | 常数除法受 `cert.rs` 与 `MirLoweringLemmas.antt` 双重证书锁死；异构参考端 `rtl/golden_miter_ref.sv` 杜绝同源错误；`equiv_check.sby` 5 任务 + 265/265 门级 LEC + 20/20 变异击杀；严禁手改生成 RTL |
-| **L5 物理芯片与外围传输** | FPGA 硅片 + AXI/PCIe 外壳 + 宿主机调用方 | **物理与外围 TCB** | 全宽物理 `InputGuard` 边界拒收 + 8-bit 奇偶校验 + TMR 三模冗余单粒子翻转自愈（无界 IC3/PDR 已证）+ 150-bit 状态槽、受信任入口和独立槽区配额 + 上电 BIST 门锁、独立受控 AXI 事实入口 + `adjudicate_with_failsafe` 以 x86 参考路径裁决并记录设备回包一致性 |
+| **L5 物理芯片与外围传输** | FPGA 硅片 + AXI/PCIe 外壳 + 宿主机调用方 | **物理与外围 TCB** | 全宽物理 `InputGuard` 边界拒收 + 8-bit 奇偶校验 + TMR 三模冗余单粒子翻转自愈（无界 IC3/PDR 已证）+ 150-bit 状态槽、受信任入口和独立槽区配额 + 上电 BIST 门锁、独立受控 AXI 事实入口 + `adjudicate_with_failsafe` 以 x86 参考路径裁决并记录是否收到未核验回包 |
 
 ---
 
@@ -44,4 +44,4 @@
 在获得物理 FPGA 板卡（Lattice ECP5 开发板或 Xilinx UltraScale+ / AWS F2 实例）后，按以下顺序收官原手册第 085、087、088、090–092 步：
 1. **Lattice ECP5 实板**：烧录 `fpga/build/legal_engine_core_k3.bit`（校验 SHA256 `6d729a70...`）或面向目标引脚约束编译 `rtl/rob_ab_tmr_top.sv` 完整顶层，读出 `bist_done=1, bist_pass=1` 与 `tmr_seu_detected` 遥测寄存器。
 2. **Xilinx UltraScale+ / Vivado**：导入 `rtl/*.sv` 全家桶与 `fpga/xilinx_ultrascale_plus.xdc`，保留 `(* dont_touch = "true" *)` 防止综合器合并三模冗余（TMR）副本，执行综合、布局布线、带 `.sdf` 后仿与功耗热分析。
-3. **72 小时双栈影子烤机**：通过 `crates/legal_ref_x86::adjudicate_with_failsafe` 对接 PCIe/AXI-Stream 驱动，持续记录 `AuditTrailRecord`（宿主机帧号、参考裁决及设备回包一致性），检查板卡正常运行和故障下的记录。
+3. **72 小时双栈影子烤机**：通过 `crates/legal_ref_x86::adjudicate_with_failsafe` 对接 PCIe/AXI-Stream 驱动，持续记录 `AuditTrailRecord`（宿主机帧号、参考裁决及未核验回包的接收状态），检查板卡正常运行和故障下的记录。
