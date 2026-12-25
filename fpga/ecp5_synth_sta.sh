@@ -18,11 +18,22 @@ cd "$stage"
 name="legal_engine_core_k$STAGES"
 cp "$ROOT/fpga/ecp5_constraints.lpf" design.lpf
 
-echo "=== [1/4] Generate closed pilot policy and check AnTT ==="
+echo "=== [1/4] Generate the policy and verify the exact release RTL ==="
 cargo run --locked --release --manifest-path "$ROOT/mir2hdl/Cargo.toml" --quiet -- \
     --stages "$STAGES" --out-dir rtl
 python3 "$ROOT/tools/check_release_binding.py" --generated rtl --output "$name.binding.json" \
     2>&1 | tee antt.log
+
+# These checks consume the same private RTL paths as synthesis below.
+# Keep the digest and logs inside the signed build bundle.
+sha256sum rtl/*.sv rtl/*.sby rtl/*.json > verified-rtl.sha256
+(cd rtl && sby -f miter_equiv.sby bmc_miter) 2>&1 | tee pilot-formal.log
+bash "$ROOT/tools/run_gate_lec.sh" "$stage/rtl" 2>&1 | tee pilot-lec.log
+verilator --binary -j 2 -Wall --Mdir bist_obj rtl/legal_engine_core.sv \
+    rtl/legal_engine_core_bist_top.sv "$ROOT/sim/tb_bist_check.sv" --top-module tb_bist_check > bist-build.log
+bist_obj/Vtb_bist_check | tee bist.log
+sha256sum --check --strict verified-rtl.sha256
+
 
 echo "=== [2/4] Synthesize the BIST-gated ECP5 pilot ==="
 yosys -p "
@@ -59,11 +70,12 @@ sha256sum "$name.bit" > "$name.bit.sha256"
 printf 'target_mhz=%s\ndevice=%s\npackage=%s\nspeed=8\nseed=42\nstages=%s\n' \
     "$TARGET_MHZ" "$DEVICE" "$PACKAGE" "$STAGES" > build-recipe.txt
 sha256sum "$(command -v antt)" "$(command -v yosys)" "$(command -v nextpnr-ecp5)" \
-    "$(command -v ecppack)" "$(rustup which rustc)" "$(rustup which cargo)" > builders.sha256
+    "$(command -v ecppack)" "$(command -v sby)" "$(command -v verilator)" "$(rustup which rustc)" "$(rustup which cargo)" > builders.sha256
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     -cf "$name.build.tar" "$name.bit" "$name.bit.sha256" "$name.binding.json" \
     "$name.json" "$name.config" design.lpf build-recipe.txt builders.sha256 \
-    antt.log yosys.log nextpnr.log rtl/
+    verified-rtl.sha256 antt.log pilot-formal.log pilot-lec.log bist.log yosys.log nextpnr.log \
+    rtl/*.sv rtl/*.sby rtl/*.json
 mv -- "$name.bit" "$name.bit.sha256" "$name.binding.json" "$name.build.tar" \
     "$name.json" "$name.config" "$ROOT/fpga/build/"
 cat "$ROOT/fpga/build/$name.bit.sha256"

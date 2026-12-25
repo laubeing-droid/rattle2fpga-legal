@@ -8,6 +8,7 @@ module golden_miter_ref (
   input  wire        [63:0]          s_fee0,
   input  wire        [63:0]          s_fee1,
   output wire                        ref_must_petition,
+  output wire        [63:0]          ref_rem_assets,
 
   input  wire        [1:0]           s_ev_jurisdiction,
   input  wire        [1:0]           s_ev_exemption,
@@ -26,6 +27,7 @@ module golden_miter_ref (
 
   wire [64:0] exact_fee_sum65 = {1'b0, s_fee0} + {1'b0, s_fee1};
   assign ref_must_petition    = ({1'b0, s_assets} < exact_fee_sum65);
+  assign ref_rem_assets       = ref_must_petition ? 64'd0 : (s_assets - exact_fee_sum65[63:0]);
 
   logic ev_clash, ev_miss;
   wire j_yes = s_ev_jurisdiction == legal_pkg::EV_TRUE_ONLY;

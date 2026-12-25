@@ -40,6 +40,11 @@ pub petition2_nat :
   (assets fee0 fee1 : ℕ) → petition2 assets fee0 fee1 ≡ ltb assets (fee0 + fee1)
 petition2_nat assets fee0 fee1 = grind
 
+-- The remaining assets agree with subtracting the exact sum and flooring at zero.
+pub petition2_remainder_exact :
+  (assets fee0 fee1 : ℕ) → (assets - fee0) - fee1 ≡ assets - (fee0 + fee1)
+petition2_remainder_exact assets fee0 fee1 = omega
+
 -- Hardware safety: when the `else` branch runs, `fee0 <= assets` (no underflow) and result fits u64
 pub petition2_no_underflow :
   (assets fee0 : ℕ)

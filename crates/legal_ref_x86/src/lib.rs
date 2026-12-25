@@ -45,16 +45,15 @@ pub enum HostGuardError {
 pub struct AuditTrailRecord {
     pub frame_seq: u64,
     pub verdict: VerdictFrame,
-    pub device_result: DeviceComparison,
+    pub device_result: DeviceObservation,
 }
 
-/// Comparison with the current host reference verdict. Device identity is unverified.
+/// Availability of a diagnostic reply. An unverified reply provides no
+/// evidence that the device processed the current frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeviceComparison {
+pub enum DeviceObservation {
     Unavailable,
-    Fault,
-    Mismatch,
-    MatchesReference,
+    Unverified,
 }
 
 /// Host-side runtime precondition guard enforcing Rattle's `requires { amount_cents <= MAX_SAFE_AMOUNT }`.
@@ -142,8 +141,8 @@ pub const fn compute_fact_parity8(f: &FactFrame) -> u8 {
     b0 ^ a_fold ^ d_fold ^ 0xA5
 }
 
-/// Adjudicate current facts with the x86 reference and compare an optional FPGA reply.
-/// The reply is diagnostic until the deployment provides an authenticated device channel.
+/// Adjudicate current facts with the x86 reference. An optional device reply
+/// only records that unverified data was observed.
 pub fn adjudicate_with_failsafe(
     frame_seq: u64,
     f: &FactFrame,
@@ -151,11 +150,10 @@ pub fn adjudicate_with_failsafe(
 ) -> Result<AuditTrailRecord, HostGuardError> {
     validate_host_requires(f)?;
     let verdict = evaluate_legal_frame(f);
-    let device_result = match fpga_result {
-        None => DeviceComparison::Unavailable,
-        Some((_, true)) => DeviceComparison::Fault,
-        Some((v, false)) if v == verdict => DeviceComparison::MatchesReference,
-        Some((_, false)) => DeviceComparison::Mismatch,
+    let device_result = if fpga_result.is_some() {
+        DeviceObservation::Unverified
+    } else {
+        DeviceObservation::Unavailable
     };
     Ok(AuditTrailRecord { frame_seq, verdict, device_result })
 }
@@ -289,15 +287,15 @@ mod tests {
             penalty_surcharge_cents: 0,
         };
         let rec = adjudicate_with_failsafe(42, &f, Some((corrupt_fpga, true))).unwrap();
-        assert_eq!(rec.device_result, DeviceComparison::Fault);
+        assert_eq!(rec.device_result, DeviceObservation::Unverified);
         assert_eq!(rec.verdict.modality_code, MOD_PROHIBITED);
         assert_eq!(rec.verdict.clause_id, 205);
         assert_eq!(rec.verdict.penalty_surcharge_cents, 1_000_000);
 
         for (reply, expected) in [
-            (Some((corrupt_fpga, false)), DeviceComparison::Mismatch),
-            (Some((rec.verdict, false)), DeviceComparison::MatchesReference),
-            (None, DeviceComparison::Unavailable),
+            (Some((corrupt_fpga, false)), DeviceObservation::Unverified),
+            (Some((rec.verdict, false)), DeviceObservation::Unverified),
+            (None, DeviceObservation::Unavailable),
         ] {
             let compared = adjudicate_with_failsafe(43, &f, reply).unwrap();
             assert_eq!(compared.verdict, rec.verdict);
