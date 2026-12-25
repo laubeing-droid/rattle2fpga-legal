@@ -12,6 +12,7 @@ rtl_out/
 sim/obj_dir/
 sim/build/
 sim/equiv_check*/
+sim/ctd_order*/
 sim/miter_check*/
 sim/backpressure_check*/
 sim/*.vcd

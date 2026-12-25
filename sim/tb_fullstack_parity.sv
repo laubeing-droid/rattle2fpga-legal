@@ -4,7 +4,7 @@
 //   2. dag_verdict_core            (P0/P1 InputGuard + narrowed 44b/12b + CSE + DAG + 96b /20 + YorumOzeti5)
 //   3. burden_bitemporal_core      (P2/P3 stage burden presumption + bitemporal Lex Mitior + monotonicity guard)
 //   4. pro_rata3_hamilton_core     (P2/P4 base dust/surplus conservation + Hamilton parallel rank network)
-//   5. ctd_slot_fsm                (P3 128-bit BRAM slot + RAW bypass + idempotence + capacity exhaustion guard)
+//   5. ctd_slot_fsm                (P3 150-bit BRAM slot + RAW bypass + idempotence + capacity exhaustion guard)
 //   6. ownership_penetration4_core (P4 4x4 3-hop beneficial ownership penetration & cycle detection)
 //   7. rob_ab_tmr_top              (P4 fast/slow ROB in-order retirement + atomic A/B cutover + TMR SEU healing)
 
@@ -267,7 +267,7 @@ module tb_fullstack_parity;
     // -----------------------------------------------------------------------
     // [2/7] P0/P1 dag_verdict_core: InputGuard, /20 surcharge, Exemption, Conflict
     // -----------------------------------------------------------------------
-    // 2a. High-value obligated with exact /20 surcharge (25,000,000 / 20 = 1,250,000)
+    // 2a. High-value obligated with contract clause and zero surcharge
     @(negedge clk);
     dag_ev_j    = EV_TRUE_ONLY;
     dag_ev_e    = EV_FALSE_ONLY;
@@ -278,12 +278,23 @@ module tb_fullstack_parity;
     dag_sv      = 1'b1;
     @(posedge clk); #1;
     if (!dag_mv || dag_st !== STATUS_UNIQUE || dag_mod !== MOD_OBLIGATED ||
-        dag_cid !== 16'd204 || dag_sur !== 64'd1_250_000 ||
+        dag_cid !== 16'd201 || dag_sur !== 64'd0 ||
         dag_act !== 5'b01000 || dag_win !== 5'b01000 ||
         dag_sum !== (YORUM_SATISFIED | YORUM_VIOLATED))
-      $fatal(1, "P0/P1 dag_verdict_core obligated /20 surcharge check failed");
+      $fatal(1, "P0/P1 dag_verdict_core obligated contract output check failed");
 
-    // 2b. InputGuard OOB rejection (> 10^13 cents)
+    // 2b. High-value prohibited with exact /20 surcharge (25,000,000 / 20 = 1,250,000)
+    @(negedge clk);
+    dag_delay = 64'd31;
+    dag_sv    = 1'b1;
+    @(posedge clk); #1;
+    if (!dag_mv || dag_st !== STATUS_UNIQUE || dag_mod !== MOD_PROHIBITED ||
+        dag_cid !== 16'd205 || dag_sur !== 64'd1_250_000 ||
+        dag_act !== 5'b00100 || dag_win !== 5'b00100 ||
+        dag_sum !== YORUM_VIOLATED)
+      $fatal(1, "P0/P1 dag_verdict_core prohibited contract output check failed");
+
+    // 2c. InputGuard OOB rejection (> 10^13 cents)
     @(negedge clk);
     dag_amt = 64'd10_000_000_000_001;
     dag_sv  = 1'b1;
@@ -291,7 +302,7 @@ module tb_fullstack_parity;
     if (!dag_mv || dag_st !== STATUS_INPUT_REJECTED || dag_mod !== MOD_NONE || dag_sum !== YORUM_CONFLICT)
       $fatal(1, "P0/P1 dag_verdict_core InputGuard OOB check failed");
 
-    // 2c. Evidence clash -> STATUS_CONFLICT + MOD_NONE
+    // 2d. Evidence clash -> STATUS_CONFLICT + MOD_NONE
     @(negedge clk);
     dag_amt  = 64'd100;
     dag_ev_j = EV_BOTH;
@@ -366,6 +377,23 @@ module tb_fullstack_parity;
       $fatal(1, "P3 CTD RAW cure/breached_ever/idempotence check failed");
 
     // 5b. Fill slot 1 (cap=2 now reached), then slot 2 must fail with STATUS_CAPACITY_EXCEEDED
+    // Closing and retransmitting an accepted event return the same obligation result.
+    @(negedge clk); ctd_kind = 2'd3; ctd_day = 32'd13; ctd_seq = 32'd3;
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_UNIQUE || ctd_ph !== CTD_CLOSED || !ctd_be || ctd_dup)
+      $fatal(1, "P3 CTD close did not retain breach history");
+
+    @(negedge clk);
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_UNIQUE || ctd_ph !== CTD_CLOSED || !ctd_be || !ctd_dup)
+      $fatal(1, "P3 CTD close retransmission did not retain its accepted result");
+
+    // A later breach begins a new cure window for the same obligation.
+    @(negedge clk); ctd_kind = 2'd0; ctd_day = 32'd20; ctd_seq = 32'd4;
+    @(posedge clk); #1;
+    if (!ctd_mv || ctd_st !== STATUS_UNIQUE || ctd_ph !== CTD_CURE_PENDING || !ctd_be || ctd_dup)
+      $fatal(1, "P3 CTD failed to reopen on a newer breach");
+
     @(negedge clk); ctd_slot = 2'd1; ctd_uid = 32'h102; ctd_kind = 2'd0; ctd_day = 32'd10; ctd_seq = 32'd1; ctd_sv = 1'b1;
     @(posedge clk);
     @(negedge clk); ctd_slot = 2'd2; ctd_uid = 32'h103; ctd_kind = 2'd0; ctd_day = 32'd10; ctd_seq = 32'd1; ctd_sv = 1'b1;

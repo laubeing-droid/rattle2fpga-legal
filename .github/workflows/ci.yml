@@ -36,6 +36,13 @@ jobs:
       - name: Smoke Test mir2hdl DAG + TMR Emission
         run: cargo run --release --manifest-path mir2hdl/Cargo.toml -- --mode dag --tmr --out-dir rtl_out/dag_tmr
 
+      - name: Check regenerated full-stack RTL
+        run: |
+          cargo run --locked --release --manifest-path mir2hdl/Cargo.toml -- --mode fullstack --out-dir rtl_out/fullstack
+          diff -u rtl/dag_verdict_core.sv rtl_out/fullstack/dag_verdict_core.sv
+          diff -u rtl/golden_miter_ref.sv rtl_out/fullstack/golden_miter_ref.sv
+          diff -u rtl/ctd_slot_fsm.sv rtl_out/fullstack/ctd_slot_fsm.sv
+
       - name: Run P0-P4 Differential Rule Fuzzer (125,000 Frames)
         run: python3 tools/differential_rule_fuzzer.py
 
@@ -43,7 +50,7 @@ jobs:
         run: python3 tools/vcd_to_legal_case.py
 
   antt-machine-checked-proofs:
-    name: Real AnTT Machine-Checked Proofs (--no-cache, 200/200)
+    name: Real AnTT Machine-Checked Proofs (--no-cache)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -137,6 +144,9 @@ jobs:
         run: |
           (cd sim && sby -f equiv_check.sby)
           python3 tools/vcd_to_legal_case.py sim/equiv_check_cover/engine_0/trace1.vcd
+
+      - name: SymbiYosys CTD admission and ordering
+        run: cd sim && sby -f ctd_order.sby
 
       - name: Pilot Parallel Verilator Parity + Power-On BIST + Reproducible Build Check
         run: |

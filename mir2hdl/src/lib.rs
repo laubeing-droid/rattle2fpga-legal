@@ -283,7 +283,7 @@ mod tests {
 
         // 4. Uncertified divisor inside amount_expr rejected
         let mut bad_div = canonical_dag_verdict_ir(10_000_000, 30);
-        bad_div.rules[3].amount_expr = Some(MirExpr::DivConst {
+        bad_div.rules[2].amount_expr = Some(MirExpr::DivConst {
             dividend: Box::new(MirExpr::Port("amount_cents".into())),
             divisor: 13,
             domain_max: 10_000_000_000_000,
@@ -363,7 +363,7 @@ mod tests {
         ));
 
         if let Some(MirExpr::DivConst { domain_max, .. }) =
-            &mut understated.rules[3].amount_expr
+            &mut understated.rules[2].amount_expr
         {
             *domain_max = u64::MAX;
         }
@@ -374,7 +374,7 @@ mod tests {
 
         let mut overstated = canonical_dag_verdict_ir(10_000_000, 30);
         if let Some(MirExpr::DivConst { domain_max, .. }) =
-            &mut overstated.rules[3].amount_expr
+            &mut overstated.rules[2].amount_expr
         {
             *domain_max = u64::MAX;
         }
@@ -382,6 +382,33 @@ mod tests {
             .expect("an overstated annotation must not prevent a proved narrow certificate");
         assert!(narrow_sv.contains("SpecsAnTT.MirLoweringLemmas.div20_narrow96_exact"));
         assert!(!narrow_sv.contains("SpecsAnTT.MirLoweringLemmas.div20_full_u64_exact"));
+    }
+
+    #[test]
+    fn canonical_dag_matches_full_legal_contract_outputs() {
+        let ir = canonical_dag_verdict_ir(10_000_000, 30);
+        let outcomes = ir
+            .rules
+            .iter()
+            .map(|rule| {
+                let divisor = match &rule.amount_expr {
+                    Some(MirExpr::DivConst { divisor, .. }) => Some(*divisor),
+                    None => None,
+                    _ => panic!("unexpected legal surcharge expression"),
+                };
+                (rule.modality, rule.clause_id, divisor)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            outcomes,
+            vec![
+                (ModalityCode::OutOfScope, 0, None),
+                (ModalityCode::Exempt, 102, None),
+                (ModalityCode::Prohibited, 205, Some(20)),
+                (ModalityCode::Obligated, 201, None),
+                (ModalityCode::Permitted, 100, None),
+            ]
+        );
     }
 
     #[test]

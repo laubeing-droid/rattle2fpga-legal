@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // mir2hdl/src/main.rs
+mod fullstack;
+
 use mir2hdl::{
     canonical_dag_verdict_ir, emit_legal_pkg_sv, emit_static_dag_sv, generate_all_artifacts,
     legal_engine_pilot_mir, plan_input_guards_and_narrowing, recommend_pipeline_stages,
@@ -61,6 +63,7 @@ fn main() {
     fs::create_dir_all(&out_dir).expect("create out_dir");
 
     match mode.as_str() {
+        "fullstack" => fullstack::emit(&out_dir).expect("emit full-stack RTL"),
         "dag" => {
             let dag_ir = canonical_dag_verdict_ir(threshold, grace as u64);
             let opts = CodegenOptions {
@@ -131,7 +134,7 @@ fn main() {
             );
         }
         other => {
-            eprintln!("Unsupported --mode '{}' (expected 'pilot' or 'dag')", other);
+            eprintln!("Unsupported --mode '{}' (expected 'pilot', 'dag', or 'fullstack')", other);
             std::process::exit(2);
         }
     }

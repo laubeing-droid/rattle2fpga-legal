@@ -194,7 +194,7 @@ pub fn canonical_dag_verdict_ir(
             PriorityRuleIr {
                 index: 0,
                 rule_name: "OutOfScope".into(),
-                clause_id: 101,
+                clause_id: 0,
                 modality: ModalityCode::OutOfScope,
                 activation_cond: in_j_false,
                 dominates_mask: 0b00000,
@@ -224,13 +224,17 @@ pub fn canonical_dag_verdict_ir(
                     )),
                 ),
                 dominates_mask: 0b00011,
-                amount_expr: None,
+                amount_expr: Some(MirExpr::DivConst {
+                    dividend: Box::new(MirExpr::Port("amount_cents".into())),
+                    divisor: 20,
+                    domain_max: 10_000_000_000_000,
+                }),
                 summary5_mask: 0b00010,
             },
             PriorityRuleIr {
                 index: 3,
                 rule_name: "Obligated".into(),
-                clause_id: 204,
+                clause_id: 201,
                 modality: ModalityCode::Obligated,
                 activation_cond: MirExpr::LogicAnd(
                     Box::new(in_j_true.clone()),
@@ -240,11 +244,7 @@ pub fn canonical_dag_verdict_ir(
                     )),
                 ),
                 dominates_mask: 0b00111,
-                amount_expr: Some(MirExpr::DivConst {
-                    dividend: Box::new(MirExpr::Port("amount_cents".into())),
-                    divisor: 20,
-                    domain_max: 10_000_000_000_000,
-                }),
+                amount_expr: None,
                 summary5_mask: 0b00011,
             },
             PriorityRuleIr {
