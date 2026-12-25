@@ -321,6 +321,10 @@ module tb_fullstack_parity;
     // [3/7] P2/P3 burden_bitemporal_core: Fixed Policy + Inverted Burden + Lex Mitior
     // -----------------------------------------------------------------------
     @(negedge clk);
+    bb_ev       = EV_NEITHER;
+    bb_stage    = 8'd2;
+    bb_ev_day   = 32'd19_990;
+    bb_eval_day = 32'd20_005;
     bb_sv       = 1'b1;
     @(posedge clk); #1;
     if (!bb_mv || bb_out !== ISSUE_ESTABLISHED || bb_presump !== 16'hB202 ||
