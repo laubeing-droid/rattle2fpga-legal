@@ -71,11 +71,11 @@ module tb_fullstack_parity;
   // -------------------------------------------------------------------------
   // 3. P2/P3 burden_bitemporal_core
   // -------------------------------------------------------------------------
-  logic           bb_sv, bb_sr, bb_mv, bb_mitigated, bb_rev;
+  logic           bb_sv, bb_sr, bb_mv, bb_mitigated, bb_rev, bb_context_valid, bb_context_ready, bb_mitior;
   logic [63:0]    bb_pen;
   logic [1:0]     bb_ev;
   logic [7:0]     bb_stage;
-  logic [31:0]    bb_ev_day, bb_eval_day;
+  logic [31:0]    bb_ev_day, bb_eval_day, bb_verified_event_day;
   issue_outcome_e bb_out;
   logic [15:0]    bb_presump, bb_ver;
   burden_bitemporal_core u_bb (
@@ -84,10 +84,15 @@ module tb_fullstack_parity;
     .s_valid                 (bb_sv),
     .s_ready                 (bb_sr),
     .s_evidence              (bb_ev),
-    .s_proc_stage            (bb_stage),
     .s_event_day             (bb_ev_day),
     .s_eval_day              (bb_eval_day),
-    .s_allow_lex_mitior      (1'b1),
+    .procedure_valid         (bb_context_valid),
+    .procedure_ready         (bb_context_ready),
+    .procedure_evidence      (bb_ev),
+    .procedure_event_day     (bb_verified_event_day),
+    .procedure_eval_day      (bb_eval_day),
+    .procedure_stage         (bb_stage),
+    .procedure_allow_lex_mitior (bb_mitior),
     .m_valid                 (bb_mv),
     .m_ready                 (1'b1),
     .m_issue_outcome         (bb_out),
@@ -172,6 +177,7 @@ module tb_fullstack_parity;
   // -------------------------------------------------------------------------
   logic            own_sv, own_sr, own_mv, own_cyc;
   logic [15:0]     own_adj, own_tot, own_bps2;
+  logic [7:0]      own_root;
   verdict_status_e own_st;
   modality_e       own_mod;
   logic [3:0]      own_mask;
@@ -185,7 +191,7 @@ module tb_fullstack_parity;
     .s_bps1           (16'd150),
     .s_bps2           (own_bps2),
     .s_bps3           (16'd9000),
-    .s_root_entity    (2'd0),
+    .s_root_entity    (own_root),
     .m_valid          (own_mv),
     .m_ready          (1'b1),
     .m_status         (own_st),
@@ -199,15 +205,18 @@ module tb_fullstack_parity;
   // 7. P4 rob_ab_tmr_top
   // -------------------------------------------------------------------------
   logic            rob_sv, rob_sr, rob_mv, rob_complex, rob_seu_en, rob_healed;
-  logic [63:0]     rob_epoch, rob_amt;
+  logic [63:0]     rob_epoch, rob_amt, rob_cutover;
+  logic            rob_epoch_valid, rob_cutover_valid;
   verdict_status_e rob_st;
   modality_e       rob_mod;
   logic [15:0]     rob_slot_tag;
   rob_ab_tmr_top u_rob (
     .clk                   (clk),
     .rst_n                 (rst_n),
-    .current_epoch_sec     (rob_epoch),
-    .cutover_epoch_sec     (64'd1_700_000_000),
+    .policy_cutover_valid  (rob_cutover_valid),
+    .policy_cutover_epoch_sec (rob_cutover),
+    .trusted_epoch_valid   (rob_epoch_valid),
+    .trusted_epoch_sec     (rob_epoch),
     .seu_inject_en         (rob_seu_en),
     .seu_inject_mod_mask   (3'b111),
     .s_valid               (rob_sv),
@@ -231,19 +240,23 @@ module tb_fullstack_parity;
     dag_sv = 1'b0; dag_ev_j = EV_NEITHER; dag_ev_e = EV_NEITHER;
     dag_disc = 1'b0; dag_amt = 64'd0; dag_delay = 64'd0; dag_inj_cyc = 1'b0;
     bb_sv = 1'b0; bb_ev = EV_NEITHER; bb_stage = 8'd0; bb_ev_day = 32'd0; bb_eval_day = 32'd0;
+    bb_context_valid = 1'b0; bb_verified_event_day = 32'd0; bb_mitior = 1'b0;
     pr_sv = 1'b0; pr_pool = 64'd0; pr_c0 = 64'd0; pr_c1 = 64'd0; pr_c2 = 64'd0;
     ctd_authorized = 1'b1; ctd_bank = 1'b0;
     ctd_sv = 1'b0; ctd_slot = 2'd0; ctd_uid = 32'd0; ctd_kind = 2'd0; ctd_day = 32'd0; ctd_seq = 32'd0;
-    own_sv = 1'b0; own_adj = 16'd0; own_bps2 = 16'd200;
+    own_sv = 1'b0; own_adj = 16'd0; own_bps2 = 16'd200; own_root = 8'd0;
     rob_sv = 1'b0; rob_seu_en = 1'b0; rob_epoch = 64'd0; rob_complex = 1'b0; rob_amt = 64'd0;
+    rob_epoch_valid = 1'b0; rob_cutover_valid = 1'b0; rob_cutover = 64'd1_700_000_000;
 
     repeat (3) @(posedge clk);
     @(negedge clk);
     rst_n = 1'b1;
     @(posedge clk); #1;
 
-    if (!pet_sr || !dag_sr || !bb_sr || !pr_sr || !pr_auth_sr || !ctd_sr || !own_sr || !rob_sr)
+    if (!pet_sr || !dag_sr || !bb_sr || !pr_sr || !pr_auth_sr || !ctd_sr || !own_sr)
       $fatal(1, "One or more cores failed to assert s_ready after reset");
+    if (rob_sr)
+      $fatal(1, "ROB accepted facts without a trusted schedule and clock");
 
     // -----------------------------------------------------------------------
     // [1/7] P0 petition2_core: 2^64-1 wrap trap + exact remaining assets
@@ -327,9 +340,33 @@ module tb_fullstack_parity;
     bb_eval_day = 32'd20_005;
     bb_sv       = 1'b1;
     @(posedge clk); #1;
+    if (!bb_mv || bb_out !== ISSUE_PENDING || !bb_rev || bb_presump != 0 ||
+        bb_ver != 0 || bb_mitigated || bb_pen != 0)
+      $fatal(1, "Bitemporal core decided a case without a verified procedure");
+
+    @(negedge clk);
+    bb_verified_event_day = bb_ev_day + 32'd1;
+    bb_context_valid = 1'b1;
+    bb_mitior = 1'b1;
+    if (!bb_context_ready)
+      $fatal(1, "Bitemporal context did not join the case frame");
+    @(posedge clk); #1;
+    if (!bb_mv || bb_out !== ISSUE_PENDING || !bb_rev || bb_pen != 0)
+      $fatal(1, "A procedure for different case facts was accepted");
+
+    @(negedge clk);
+    bb_verified_event_day = bb_ev_day;
+    @(posedge clk); #1;
     if (!bb_mv || bb_out !== ISSUE_ESTABLISHED || bb_presump !== 16'hB202 ||
         bb_ver !== 16'h0002 || !bb_mitigated || bb_pen !== 64'd300_000 || bb_rev)
       $fatal(1, "P2/P3 Burden or Bitemporal Lex Mitior failed");
+
+    @(negedge clk);
+    bb_mitior = 1'b0;
+    @(posedge clk); #1;
+    if (!bb_mv || bb_out !== ISSUE_ESTABLISHED || bb_ver !== 16'h0001 ||
+        bb_mitigated || bb_pen !== 64'd500_000 || bb_rev)
+      $fatal(1, "Mitigation was applied without trusted eligibility");
     @(negedge clk);
     bb_sv = 1'b0;
 
@@ -430,14 +467,33 @@ module tb_fullstack_parity;
     @(posedge clk); #1;
     if (!own_mv || own_st !== STATUS_UNIQUE || own_mod !== MOD_OBLIGATED || own_tot !== 16'd500)
       $fatal(1, "P4 ownership exactly at the disclosure threshold");
+    @(negedge clk); own_root = 8'd4;
+    @(posedge clk); #1;
+    if (!own_mv || own_st !== STATUS_INPUT_REJECTED || own_mod !== MOD_NONE ||
+        own_tot != 0 || own_mask != 0 || own_cyc)
+      $fatal(1, "P4 ownership accepted an invalid root");
+    @(negedge clk); own_root = 8'd0; own_bps2 = 16'd9800;
+    @(posedge clk); #1;
+    if (!own_mv || own_st !== STATUS_INPUT_REJECTED || own_mod !== MOD_NONE || own_tot != 0)
+      $fatal(1, "P4 ownership accepted holdings above the aggregate limit");
     @(negedge clk);
     own_sv = 1'b0;
 
     // -----------------------------------------------------------------------
     // [7/7] P4 rob_ab_tmr_top: Slow->Fast In-Order ROB + Atomic A/B Cutover + TMR SEU Healing
     // -----------------------------------------------------------------------
-    // Tx1: Slow-Path, pre-cutover epoch -> Slot-A (threshold 10M -> 6M is MOD_PERMITTED)
     @(negedge clk);
+    rob_cutover_valid = 1'b1;
+    rob_sv = 1'b1;
+    @(posedge clk); #1;
+    if (rob_sr || rob_mv)
+      $fatal(1, "ROB admitted a case before receiving trusted time");
+
+    // Tx1 deliberately repeats the configuration port with a different value.
+    // The original schedule must still select Slot A.
+    @(negedge clk);
+    rob_cutover = 64'd1;
+    rob_epoch_valid = 1'b1;
     rob_seu_en  = 1'b1;
     rob_epoch   = 64'd1_699_999_999;
     rob_complex = 1'b1;
@@ -453,6 +509,12 @@ module tb_fullstack_parity;
     rob_sv      = 1'b1;
     @(posedge clk);
 
+    // Tx3: once the trusted cutover has happened, a lower timestamp cannot reopen A.
+    @(negedge clk);
+    rob_epoch   = 64'd1_699_999_999;
+    rob_cutover_valid = 1'b0;
+    @(posedge clk);
+
     @(negedge clk);
     rob_sv      = 1'b0;
 
@@ -466,6 +528,10 @@ module tb_fullstack_parity;
     #1;
     if (!rob_mv || rob_st !== STATUS_UNIQUE || rob_slot_tag !== 16'h000B || rob_mod !== MOD_OBLIGATED || !rob_healed)
       $fatal(1, "P4 Atomic A/B cutover or ROB retirement failed on Tx2!");
+
+    @(posedge clk); #1;
+    if (!rob_mv || rob_slot_tag !== 16'h000B || rob_mod !== MOD_OBLIGATED)
+      $fatal(1, "ROB rolled the policy back after cutover");
 
     $display("[PASS] FULL-STACK P0-P4 PARITY COMPLETE (7/7 cores: petition2, dag_verdict+/20, burden_bitemporal, pro_rata3_hamilton, ctd_slot_fsm, ownership_penetration4, rob_ab_tmr_top)!");
     $finish;

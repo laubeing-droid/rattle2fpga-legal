@@ -11,6 +11,7 @@
 !crates/legal_ref_x86/src/main.rs
 !env/bootstrap_env.sh
 !env/install_pinned_tool.sh
+!env/lock_value.sh
 !env/verify_avx2_toolchain.sh
 !fpga/ecp5_constraints.lpf
 !fpga/ecp5_synth_array4.sh
@@ -47,6 +48,7 @@
 !sim/ctd_order.sby
 !sim/equiv_check.sby
 !sim/miter_full_top.sv
+!sim/policy_boundaries.sby
 !sim/run_parallel_sim.sh
 !sim/sim_parity_main.cpp
 !sim/tb_array_inorder.sv

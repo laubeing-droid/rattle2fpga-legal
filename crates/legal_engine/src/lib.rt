@@ -74,14 +74,14 @@ pub struct ProRata3Out {
     pub surplus: u64,
 }
 
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct BurdenRule {
-    pub issue_id: u16,
-    pub stage_id: u8,
-    pub liable_side: u8,
-    pub has_presump: bool,
-    pub presump_id: u16,
+// Only the trusted policy integration in this module can construct a context.
+// Its fields are not part of the untrusted case format.
+pub struct VerifiedProcedure {
+    evidence: u8,
+    stage: u8,
+    event_day: u32,
+    eval_day: u32,
+    allow_mitior: bool,
 }
 
 #[derive(Copy, Clone)]
@@ -96,6 +96,7 @@ pub struct BitemporalVerdict {
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct Ownership4Out {
+    pub status: u8,
     pub must_disclose: bool,
     pub total_bps: u16,
     pub reach_mask: u8,
@@ -170,81 +171,89 @@ pub fn summary5_merge(s1: u8, s2: u8) -> u8 {
     (s1 | s2) & 0x1F
 }
 
-// [T7] Stage-indexed burden of proof & statutory presumption resolution
+// [T7] Ordinary input has no power to select a legal presumption.
 #[total]
-pub fn resolve_burden(ev: u8, rule: &BurdenRule, active_stage: u8) -> u8 {
+pub fn resolve_burden(ev: u8) -> u8 {
+    resolve_burden_at_stage(ev, 0)
+}
+
+#[total]
+pub fn resolve_verified_burden(context: &VerifiedProcedure) -> u8 {
+    resolve_burden_at_stage(context.evidence, context.stage)
+}
+
+#[total]
+fn resolve_burden_at_stage(ev: u8, stage: u8) -> u8 {
     if ev == EV_TRUE_ONLY {
         ISSUE_ESTABLISHED
     } else if ev == EV_FALSE_ONLY {
         ISSUE_REBUTTED
     } else if ev == EV_BOTH {
         ISSUE_CONFLICT
-    } else if rule.stage_id == active_stage && rule.has_presump {
-        if rule.liable_side == 2 {
-            ISSUE_ESTABLISHED
-        } else {
-            ISSUE_REBUTTED
-        }
+    } else if ev == EV_NEITHER && stage == 1 {
+        ISSUE_REBUTTED
+    } else if ev == EV_NEITHER && stage == 2 {
+        ISSUE_ESTABLISHED
     } else {
         ISSUE_PENDING
     }
 }
 
-// [T5] Bitemporal Law & Lex Mitior (retroactive lighter penalty selection)
+// [T5] The policy constants match the reviewed bitemporal hardware.
 #[total]
-pub fn eval_bitemporal_lex_mitior(
-    event_day: u32,
-    eval_day: u32,
-    cutover_day: u32,
-    old_ver: u16,
-    new_ver: u16,
-    old_penalty: u64,
-    new_penalty: u64,
-    allow_mitior: bool,
-) -> BitemporalVerdict {
-    if eval_day < event_day {
+pub fn eval_bitemporal_lex_mitior(context: &VerifiedProcedure) -> BitemporalVerdict {
+    let issue = resolve_verified_burden(context);
+    if context.eval_day < context.event_day {
         BitemporalVerdict {
             applied_version: 0,
             final_penalty: 0,
             retro_mitigated: false,
             needs_review: true,
         }
-    } else if event_day >= cutover_day {
+    } else if context.event_day >= 20_000 {
         BitemporalVerdict {
-            applied_version: new_ver,
-            final_penalty: new_penalty,
+            applied_version: 2,
+            final_penalty: if issue == ISSUE_ESTABLISHED { 300_000 } else { 0 },
             retro_mitigated: false,
             needs_review: false,
         }
-    } else if eval_day >= cutover_day && allow_mitior && new_penalty < old_penalty {
+    } else if context.eval_day >= 20_000 && context.allow_mitior {
         BitemporalVerdict {
-            applied_version: new_ver,
-            final_penalty: new_penalty,
-            retro_mitigated: true,
+            applied_version: 2,
+            final_penalty: if issue == ISSUE_ESTABLISHED { 300_000 } else { 0 },
+            retro_mitigated: issue == ISSUE_ESTABLISHED,
             needs_review: false,
         }
     } else {
         BitemporalVerdict {
-            applied_version: old_ver,
-            final_penalty: old_penalty,
+            applied_version: 1,
+            final_penalty: if issue == ISSUE_ESTABLISHED { 500_000 } else { 0 },
             retro_mitigated: false,
             needs_review: false,
         }
     }
 }
 
-// [T4] Dual-mode 3-party pro-rata allocator:
-// - Default (`hamilton_authorized == false`): outputs exact `(payouts, rounding_dust, surplus)`.
-// - Statutory authorization (`hamilton_authorized == true`): distributes `dust < 3` via parallel
-//   stable remainder rank network (tie-broken by creditor index 0 > 1 > 2).
+// [T4] Ordinary allocation always preserves dust. The authorized entry point
+// can only be called with a capability constructed inside the trusted module.
+pub struct HamiltonAuthority {
+    _verified_order: u64,
+}
+
 #[total]
-pub fn eval_pro_rata3(
-    pool: u64,
-    c0: u64,
-    c1: u64,
-    c2: u64,
-    hamilton_authorized: bool,
+pub fn eval_pro_rata3(pool: u64, c0: u64, c1: u64, c2: u64) -> ProRata3Out {
+    allocate_pro_rata3(pool, c0, c1, c2, false)
+}
+
+#[total]
+pub fn eval_pro_rata3_authorized(
+    pool: u64, c0: u64, c1: u64, c2: u64, _authority: &HamiltonAuthority,
 ) -> ProRata3Out {
+    allocate_pro_rata3(pool, c0, c1, c2, true)
+}
+
+#[total]
+fn allocate_pro_rata3(pool: u64, c0: u64, c1: u64, c2: u64, hamilton: bool) -> ProRata3Out {
     if pool > MAX_CLAIM_CENTS || c0 > MAX_CLAIM_CENTS || c1 > MAX_CLAIM_CENTS || c2 > MAX_CLAIM_CENTS {
         return ProRata3Out {
             rejected: true,
@@ -280,7 +289,7 @@ pub fn eval_pro_rata3(
 
     let dust: u64 = paid - (q0 + q1 + q2);
 
-    if !hamilton_authorized || dust == 0 {
+    if !hamilton || dust == 0 {
         return ProRata3Out {
             rejected: false,
             payout0: q0,
@@ -322,9 +331,26 @@ pub fn eval_beneficial_ownership4(
     bps2: u16,
     bps3: u16,
     root_idx: u8,
-    disclosure_threshold_bps: u16,
 ) -> Ownership4Out {
-    let mut reach: u8 = 1u8 << (root_idx & 3);
+    let sum: u32 = (bps0 as u32) + (bps1 as u32) + (bps2 as u32) + (bps3 as u32);
+    if root_idx >= 4 || bps0 > 10_000 || bps1 > 10_000 || bps2 > 10_000 || bps3 > 10_000
+        || sum > 10_000 {
+        return Ownership4Out {
+            status: STATUS_INPUT_REJECTED,
+            must_disclose: false,
+            total_bps: 0,
+            reach_mask: 0,
+        };
+    }
+    ownership4_checked(ctrl_adj16, bps0, bps1, bps2, bps3, root_idx)
+}
+
+#[total]
+fn ownership4_checked(ctrl_adj16: u16, bps0: u16, bps1: u16, bps2: u16, bps3: u16, root_idx: u8)
+    -> Ownership4Out
+    requires { root_idx < 4 && bps0 <= 10000 && bps1 <= 10000 && bps2 <= 10000 && bps3 <= 10000 }
+{
+    let mut reach: u8 = 1u8 << root_idx;
     let row0: u8 = (ctrl_adj16 & 0x000F) as u8;
     let row1: u8 = ((ctrl_adj16 >> 4) & 0x000F) as u8;
     let row2: u8 = ((ctrl_adj16 >> 8) & 0x000F) as u8;
@@ -348,16 +374,16 @@ pub fn eval_beneficial_ownership4(
         | (if (h2 & 0b0100) != 0 { row2 } else { 0 })
         | (if (h2 & 0b1000) != 0 { row3 } else { 0 });
 
-    let total_bps: u16 =
-        (if (reach & 0b0001) != 0 { bps0 } else { 0 }) +
-        (if (reach & 0b0010) != 0 { bps1 } else { 0 }) +
-        (if (reach & 0b0100) != 0 { bps2 } else { 0 }) +
-        (if (reach & 0b1000) != 0 { bps3 } else { 0 });
+    let total_bps: u32 =
+        (if (reach & 0b0001) != 0 { bps0 as u32 } else { 0 }) +
+        (if (reach & 0b0010) != 0 { bps1 as u32 } else { 0 }) +
+        (if (reach & 0b0100) != 0 { bps2 as u32 } else { 0 }) +
+        (if (reach & 0b1000) != 0 { bps3 as u32 } else { 0 });
 
-    let must_disclose = total_bps >= disclosure_threshold_bps;
     Ownership4Out {
-        must_disclose: must_disclose,
-        total_bps: total_bps,
+        status: STATUS_UNIQUE,
+        must_disclose: total_bps >= 500,
+        total_bps: total_bps as u16,
         reach_mask: reach,
     }
 }

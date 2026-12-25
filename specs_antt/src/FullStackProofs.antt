@@ -976,3 +976,31 @@ pub ctd_consecutive_observed_sound :
   → ctd_consecutive_observed last_seq last_day seq day observed_day ≡ true
   → (seq ≡ last_seq + 1) × ((last_day ≤ day) × (day ≤ observed_day))
 ctd_consecutive_observed_sound last_seq last_day seq day observed_day accepted = grind
+
+
+-- Unverified procedure metadata cannot activate a statutory presumption.
+abbrev pub resolve_verified_procedure : Bool → ℕ → BurdenRule → ℕ → IssueOutcome
+resolve_verified_procedure bound ev rule stage =
+  cond bound (resolve_burden ev rule stage) IssuePending
+
+pub unbound_procedure_requires_review :
+  (ev : ℕ) (rule : BurdenRule) (stage : ℕ)
+  → resolve_verified_procedure false ev rule stage ≡ IssuePending
+unbound_procedure_requires_review ev rule stage = refl
+
+-- Summing four independently bounded holdings fits without u16 truncation.
+pub bounded_ownership_inputs_fit :
+  (bps0 bps1 bps2 bps3 : ℕ)
+  → bps0 ≤ 10000 → bps1 ≤ 10000 → bps2 ≤ 10000 → bps3 ≤ 10000
+  → bps0 + bps1 + bps2 + bps3 < 65536
+bounded_ownership_inputs_fit bps0 bps1 bps2 bps3 h0 h1 h2 h3 = omega
+
+-- Once a trusted epoch activates slot B, later samples cannot reactivate A.
+abbrev pub statute_b_active_next : Bool → Bool → ℕ → ℕ → Bool
+statute_b_active_next switched clock_valid epoch cutover =
+  switched || (clock_valid && leb cutover epoch)
+
+pub statute_b_stays_active :
+  (clock_valid : Bool) (epoch cutover : ℕ)
+  → statute_b_active_next true clock_valid epoch cutover ≡ true
+statute_b_stays_active clock_valid epoch cutover = refl

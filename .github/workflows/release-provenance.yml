@@ -1,0 +1,38 @@
+name: Attest verified main builds
+
+on:
+  workflow_run:
+    workflows: ["Formal & Hardware Verification CI"]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  attest-main:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the exact successful main build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ecp5-pilot-build
+          path: verified
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Attest the verified build bundle
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: verified/legal_engine_core_k2.build.tar
